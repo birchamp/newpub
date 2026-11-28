@@ -2,12 +2,13 @@
 //! selected objects. Labels sit left in muted text, inputs share one right-aligned column.
 
 use crate::flow_ui::{OVERFLOW_TIP, TextFlowAction, text_flow_entries};
+use crate::format_state::{Agg, CharToggle, ListKind, ParaSummary};
 use crate::{NewpubApp, fmt_len, fmt_num, icons, widgets};
 use egui::{Align, Layout, RichText};
 use newpub_engine::core::{
-    self as core, Align as TextAlign, AlignEdge, AlignTo, Autofit, Axis, Baseline, Caps, CharAttrs, Color, Command,
-    Dash, Fit, Id, Insets, Length, LineSpacing, ListStyle, Object, ObjectKind, ObjectPatch, ParaAttrs, ShapePatch,
-    StyleRef, TextFramePatch, VAlign, Wrap, WrapMode, ZOp,
+    self as core, Align as TextAlign, AlignEdge, AlignTo, Autofit, Axis, CharAttrs, Color, Command, Dash, Fit, Id,
+    Insets, Length, LineSpacing, ListStyle, Object, ObjectKind, ObjectPatch, ParaAttrs, ShapePatch, StyleRef,
+    TextFramePatch, VAlign, Wrap, WrapMode, ZOp,
 };
 use std::collections::HashMap;
 
@@ -42,13 +43,23 @@ fn row<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, egui::
 /// A single-line text field row. Returns the text when the user edited it this frame; while not focused it
 /// shows `model`.
 fn field(ui: &mut egui::Ui, text: &mut String, label: &str, model: &str) -> Option<String> {
+    field_opt(ui, text, label, Some(model))
+}
+
+/// The hint a blank field shows for a value that differs across the selection.
+const MIXED_HINT: &str = "Mixed";
+
+/// `field` whose model may be mixed: the field is then blank with the hint "Mixed", and any typing still
+/// reports an edit.
+fn field_opt(ui: &mut egui::Ui, text: &mut String, label: &str, model: Option<&str>) -> Option<String> {
     row(ui, label, |ui, id| {
-        let r = ui.add(egui::TextEdit::singleline(text).desired_width(INPUT_W)).labelled_by(id);
+        let hint = if model.is_none() { MIXED_HINT } else { "" };
+        let r = ui.add(egui::TextEdit::singleline(text).desired_width(INPUT_W).hint_text(hint)).labelled_by(id);
         if r.changed() {
             Some(text.clone())
         } else {
             if !r.has_focus() {
-                *text = model.to_string();
+                *text = model.unwrap_or_default().to_string();
             }
             None
         }
@@ -57,11 +68,21 @@ fn field(ui: &mut egui::Ui, text: &mut String, label: &str, model: &str) -> Opti
 
 /// A drop-down row; returns the chosen index.
 fn choice(ui: &mut egui::Ui, label: &str, current: &str, items: &[&str]) -> Option<usize> {
+    choice_opt(ui, label, Some(current), items)
+}
+
+/// `choice` whose current value may be mixed: the box then reads "Mixed" in muted text and ticks no item.
+fn choice_opt(ui: &mut egui::Ui, label: &str, current: Option<&str>, items: &[&str]) -> Option<usize> {
+    let p = widgets::pal(ui);
     row(ui, label, |ui, _| {
         let mut picked = None;
-        let c = egui::ComboBox::from_id_salt(label).width(INPUT_W - 16.0).selected_text(current).show_ui(ui, |ui| {
+        let shown: egui::WidgetText = match current {
+            Some(c) => c.into(),
+            None => RichText::new(MIXED_HINT).color(p.text_muted).into(),
+        };
+        let c = egui::ComboBox::from_id_salt(label).width(INPUT_W - 16.0).selected_text(shown).show_ui(ui, |ui| {
             for (i, it) in items.iter().enumerate() {
-                if ui.selectable_label(*it == current, *it).clicked() {
+                if ui.selectable_label(Some(*it) == current, *it).clicked() {
                     picked = Some(i);
                 }
             }
@@ -97,7 +118,7 @@ pub(crate) fn color_row(
     current: Option<&Color>,
 ) -> Option<Color> {
     let mut t = std::mem::take(buf(&mut app.fields.more, key));
-    let r = color_field(ui, app.session.doc(), &mut t, label, current);
+    let r = color_field(ui, app.session.doc(), &mut t, label, current, "none");
     *buf(&mut app.fields.more, key) = t;
     r
 }
@@ -106,7 +127,7 @@ fn rgba_of(doc: &core::Document, c: &Color) -> [u8; 4] {
     doc.scheme_color(c).to_rgba8()
 }
 
-fn hex_of(doc: &core::Document, c: &Color) -> String {
+pub(crate) fn hex_of(doc: &core::Document, c: &Color) -> String {
     let [r, g, b, _] = rgba_of(doc, c);
     format!("#{r:02x}{g:02x}{b:02x}")
 }
@@ -141,11 +162,12 @@ fn color_field(
     text: &mut String,
     label: &str,
     current: Option<&Color>,
+    hint: &str,
 ) -> Option<Color> {
     let model = current.map(|c| hex_of(doc, c)).unwrap_or_default();
     let mut out = None;
     row(ui, label, |ui, id| {
-        let r = ui.add(egui::TextEdit::singleline(text).desired_width(INPUT_W).hint_text("none")).labelled_by(id);
+        let r = ui.add(egui::TextEdit::singleline(text).desired_width(INPUT_W).hint_text(hint)).labelled_by(id);
         if r.changed() {
             out = Color::parse(text.trim());
         } else if !r.has_focus() {
@@ -224,29 +246,27 @@ impl NewpubApp {
                 self.empty_state(ui);
                 return;
             };
+            // The text cards act on the text box, a shape's story, or the table cell being edited; the `view`
+            // query's `text_format` describes the same editable.
+            if let Some(target) = self.text_cards_target()
+                && let Some((paras, start, end)) = self.para_summary(target)
+            {
+                card(ui, icons::TEXT_AA, "Text", |ui| self.text_section(ui, target, &paras.style));
+                card(ui, icons::TEXT_ALIGN_LEFT, "Paragraph", |ui| {
+                    self.paragraph_section(ui, target, &paras, start, end)
+                });
+            }
             match &obj.kind {
                 ObjectKind::Text(_) => {
-                    card(ui, icons::TEXT_AA, "Text", |ui| self.text_section(ui, obj.id));
-                    card(ui, icons::TEXT_ALIGN_LEFT, "Paragraph", |ui| self.paragraph_section(ui, obj.id));
                     card(ui, icons::TEXTBOX, "Text box", |ui| self.text_box_section(ui, &obj));
                 }
-                ObjectKind::Shape(sh) => {
-                    // A shape that holds text gets the text cards too (they act on its story).
-                    if let Some(story) = sh.story {
-                        card(ui, icons::TEXT_AA, "Text", |ui| self.text_section(ui, story));
-                        card(ui, icons::TEXT_ALIGN_LEFT, "Paragraph", |ui| self.paragraph_section(ui, story));
-                    }
+                ObjectKind::Shape(_) => {
                     card(ui, icons::PAINT_BUCKET, "Shape", |ui| self.shape_section(ui, &obj));
                 }
                 ObjectKind::Image(_) => {
                     card(ui, icons::IMAGE, "Picture", |ui| self.picture_section(ui, &obj));
                 }
                 ObjectKind::Table(_) => {
-                    // While typing in a cell, its text gets the text cards.
-                    if let Some(c) = self.caret.filter(|_| self.current_cell().is_some()) {
-                        card(ui, icons::TEXT_AA, "Text", |ui| self.text_section(ui, c.frame));
-                        card(ui, icons::TEXT_ALIGN_LEFT, "Paragraph", |ui| self.paragraph_section(ui, c.frame));
-                    }
                     card(ui, icons::TABLE, "Table", |ui| self.table_section(ui, obj.id));
                 }
                 _ => {}
@@ -273,6 +293,7 @@ impl NewpubApp {
                 "Arrow keys nudge the selection; hold Shift for bigger steps.",
                 "Drag a corner handle to resize.",
                 "A red + on a text box means more text than fits: click it to continue the story in another box, or right-click it for other ways.",
+                "Select a text box to format all of its text at once. A blank value or an unpressed button means the text is mixed; the button turns its style on for all of it.",
             ] {
                 widgets::hint(ui, tip);
             }
@@ -288,22 +309,19 @@ impl NewpubApp {
 
     // ---- Text -----------------------------------------------------------------------------------------------
 
-    fn text_section(&mut self, ui: &mut egui::Ui, frame: Id) {
-        let doc = self.session.doc();
-        let Ok(sid) = doc.story_of(frame) else { return };
-        let Ok(story) = doc.story(sid) else { return };
-        // Shows and edits the selected text while editing, else the whole story.
-        let (start, end) = self.text_target_range(frame);
-        let at = start.unwrap_or(0).min(story.len());
-        let Some(para0) = story.paras.get(story.para_index_at(at)) else { return };
-        let rc = doc.resolve_char(para0, &story.span_attrs_at(at));
-        let style_name = para0.style.and_then(|id| doc.styles.para.get(&id)).map(|s| s.name.clone());
-        let color_now = rc.color.clone();
+    /// `style` is the paragraph style of the paragraphs the Paragraph card acts on (the Style choice applies there).
+    fn text_section(&mut self, ui: &mut egui::Ui, frame: Id, style: &Agg<Option<String>>) {
+        // Shows and edits the selected text while editing, else the whole story. Each value is the one the range
+        // has everywhere, or mixed: shown blank, and a button that is not pressed turns its style on for all of it.
+        let Some((t, start, end)) = self.text_summary(frame) else { return };
+        let p = widgets::pal(ui);
+        let color_now = t.color.get().cloned();
         let color_edit = {
             let doc = self.session.doc();
-            let mut t = std::mem::take(buf(&mut self.fields.more, "text_color"));
-            let r = color_field(ui, doc, &mut t, "Text color", Some(&color_now));
-            *buf(&mut self.fields.more, "text_color") = t;
+            let mut hex = std::mem::take(buf(&mut self.fields.more, "text_color"));
+            let hint = if t.color.is_mixed() { MIXED_HINT } else { "none" };
+            let r = color_field(ui, doc, &mut hex, "Text color", color_now.as_ref(), hint);
+            *buf(&mut self.fields.more, "text_color") = hex;
             r
         };
         let styles: Vec<String> = self
@@ -317,11 +335,17 @@ impl NewpubApp {
             })
             .unwrap_or_default();
 
-        let mut font = rc.font.clone();
+        // `font` changes only when a family is clicked; a mixed range starts from "" so any pick differs.
+        let mut font = t.font.get().cloned().unwrap_or_default();
+        let before = font.clone();
         let families = self.session.fonts().families();
+        let shown: egui::WidgetText = match t.font.get() {
+            Some(f) => f.clone().into(),
+            None => RichText::new(MIXED_HINT).color(p.text_muted).into(),
+        };
         let combo = egui::ComboBox::from_id_salt("font")
             .width(ui.available_width() - 8.0)
-            .selected_text(&font)
+            .selected_text(shown)
             .show_ui(ui, |ui| {
                 for f in &families {
                     ui.selectable_value(&mut font, f.clone(), f);
@@ -329,40 +353,33 @@ impl NewpubApp {
             });
         combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Font"));
         let mut patch = CharAttrs::default();
-        if font != rc.font {
+        if font != before {
             patch.font = Some(font);
         }
-        if let Some(c) = color_edit.filter(|c| *c != color_now) {
+        if let Some(c) = color_edit.filter(|c| color_now.as_ref() != Some(c)) {
             let attrs = CharAttrs { color: Some(c), ..Default::default() };
             self.act_run(format!("tcolor:{frame}"), Command::FormatChars { target: frame, start, end, attrs });
         }
-        let size_edit = field(ui, &mut self.fields.size, "Font size", &fmt_num(rc.size));
+        let size_model = t.size.get().map(|s| fmt_num(*s));
+        let size_edit = field_opt(ui, &mut self.fields.size, "Font size", size_model.as_deref());
         toggle_row(ui, |ui| {
-            if widgets::icon_button(ui, icons::TEXT_B, "Bold", rc.bold, true).clicked() {
-                patch.bold = Some(!rc.bold);
-            }
-            if widgets::icon_button(ui, icons::TEXT_ITALIC, "Italic", rc.italic, true).clicked() {
-                patch.italic = Some(!rc.italic);
-            }
-            if widgets::icon_button(ui, icons::TEXT_UNDERLINE, "Underline", rc.underline, true).clicked() {
-                patch.underline = Some(!rc.underline);
-            }
-            if widgets::icon_button(ui, icons::TEXT_STRIKETHROUGH, "Strikethrough", rc.strike, true).clicked() {
-                patch.strike = Some(!rc.strike);
-            }
-            let sup = rc.baseline == Baseline::Superscript;
-            if widgets::icon_button(ui, icons::TEXT_SUPERSCRIPT, "Superscript", sup, true).clicked() {
-                patch.baseline = Some(if sup { Baseline::Normal } else { Baseline::Superscript });
-            }
-            let sub = rc.baseline == Baseline::Subscript;
-            if widgets::icon_button(ui, icons::TEXT_SUBSCRIPT, "Subscript", sub, true).clicked() {
-                patch.baseline = Some(if sub { Baseline::Normal } else { Baseline::Subscript });
-            }
-            let sc = rc.caps == Caps::SmallCaps;
-            if widgets::icon_button(ui, icons::TEXT_AA, "Small caps", sc, true).clicked() {
-                patch.caps = Some(if sc { Caps::Normal } else { Caps::SmallCaps });
+            for (icon, label, toggle) in [
+                (icons::TEXT_B, "Bold", CharToggle::Bold),
+                (icons::TEXT_ITALIC, "Italic", CharToggle::Italic),
+                (icons::TEXT_UNDERLINE, "Underline", CharToggle::Underline),
+                (icons::TEXT_STRIKETHROUGH, "Strikethrough", CharToggle::Strike),
+                (icons::TEXT_SUPERSCRIPT, "Superscript", CharToggle::Superscript),
+                (icons::TEXT_SUBSCRIPT, "Subscript", CharToggle::Subscript),
+                (icons::TEXT_AA, "Small caps", CharToggle::SmallCaps),
+            ] {
+                if widgets::icon_button(ui, icon, label, t.is_on(toggle), true).clicked() {
+                    patch.overlay(&t.patch_for(toggle));
+                }
             }
         });
+        if t.any_mixed() {
+            widgets::hint(ui, "Mixed formatting in this text. A button turns its style on for all of it.");
+        }
         if !patch.is_empty() {
             self.act(Command::FormatChars { target: frame, start, end, attrs: patch });
         }
@@ -372,18 +389,18 @@ impl NewpubApp {
         {
             self.act(Command::ClearCharFormat { target: frame, start, end });
         }
-        if let Some(t) = size_edit
-            && let Some(v) = core::units::parse_length(&t).filter(|v| (1.0..=999.0).contains(v))
-            && (v - rc.size).abs() > 1e-9
+        if let Some(v) = size_edit
+            && let Some(v) = core::units::parse_length(&v).filter(|v| (1.0..=999.0).contains(v))
+            && t.size.get().is_none_or(|s| (v - s).abs() > 1e-9)
         {
             let attrs = CharAttrs { size: Some(Length(v)), ..Default::default() };
             self.act_run(format!("size:{frame}"), Command::FormatChars { target: frame, start, end, attrs });
         }
         if !styles.is_empty() {
-            let current = style_name.unwrap_or_else(|| "None".into());
+            let current = style.get().map(|name| name.clone().unwrap_or_else(|| "None".into()));
             let mut items: Vec<&str> = vec!["None"];
             items.extend(styles.iter().map(String::as_str));
-            if let Some(i) = choice(ui, "Style", &current, &items) {
+            if let Some(i) = choice_opt(ui, "Style", current.as_deref(), &items) {
                 let style = (i > 0).then(|| StyleRef::Name(styles[i - 1].clone()));
                 self.act(Command::ApplyParaStyle {
                     target: frame,
@@ -398,15 +415,16 @@ impl NewpubApp {
 
     // ---- Paragraph ------------------------------------------------------------------------------------------
 
-    fn paragraph_section(&mut self, ui: &mut egui::Ui, frame: Id) {
-        let doc = self.session.doc();
-        let Ok(sid) = doc.story_of(frame) else { return };
-        let Ok(story) = doc.story(sid) else { return };
-        // The paragraphs at the caret or selection while editing, else every paragraph.
-        let (start, end) = self.para_target_range(frame);
-        let at = start.unwrap_or(0).min(story.len());
-        let Some(para0) = story.paras.get(story.para_index_at(at)) else { return };
-        let rp = doc.resolve_para(para0);
+    /// `rp` summarises the paragraphs `start..end` touches: those at the caret or selection while editing, else
+    /// every paragraph. A value they do not share is blank, and a button that is not pressed applies to all of them.
+    fn paragraph_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: Id,
+        rp: &ParaSummary,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) {
         let mut patch = ParaAttrs::default();
         toggle_row(ui, |ui| {
             for (a, icon, label) in [
@@ -415,12 +433,12 @@ impl NewpubApp {
                 (TextAlign::Right, icons::TEXT_ALIGN_RIGHT, "Align Right"),
                 (TextAlign::Justify, icons::TEXT_ALIGN_JUSTIFY, "Justify"),
             ] {
-                if widgets::icon_button(ui, icon, label, rp.align == a, true).clicked() {
+                if widgets::icon_button(ui, icon, label, rp.align.is(&a), true).clicked() {
                     patch.align = Some(a);
                 }
             }
             ui.add_space(8.0);
-            let bullet = matches!(rp.list, ListStyle::Bullet { .. });
+            let bullet = rp.list.is(&ListKind::Bullet);
             if widgets::icon_button(ui, icons::LIST_BULLETS, "Bulleted list", bullet, true).clicked() {
                 patch.list = Some(if bullet {
                     ListStyle::None
@@ -428,7 +446,7 @@ impl NewpubApp {
                     ListStyle::Bullet { bullet: '\u{2022}', indent: Length(18.0) }
                 });
             }
-            let numbered = matches!(rp.list, ListStyle::Numbered { .. });
+            let numbered = rp.list.is(&ListKind::Numbered);
             if widgets::icon_button(ui, icons::LIST_NUMBERS, "Numbered list", numbered, true).clicked() {
                 patch.list = Some(if numbered {
                     ListStyle::None
@@ -442,18 +460,26 @@ impl NewpubApp {
                 });
             }
         });
+        if rp.any_mixed() {
+            widgets::hint(ui, "These paragraphs differ. A button or a typed value applies to all of them.");
+        }
         if patch != ParaAttrs::default() {
             self.act(Command::FormatParas { target: frame, start, end, attrs: patch });
         }
-        let ls_model = match rp.line_spacing {
-            LineSpacing::Multiple(m) => fmt_num(m),
+        let ls_model = rp.line_spacing.get().map(|ls| match ls {
+            LineSpacing::Multiple(m) => fmt_num(*m),
             LineSpacing::Exactly(l) | LineSpacing::AtLeast(l) => fmt_pt(l.0),
-        };
-        let ls = field(ui, buf(&mut self.fields.more, "line_spacing"), "Line spacing", &ls_model);
-        let before = field(ui, buf(&mut self.fields.more, "space_before"), "Space before", &fmt_pt(rp.space_before));
-        let after = field(ui, buf(&mut self.fields.more, "space_after"), "Space after", &fmt_pt(rp.space_after));
-        let left = field(ui, buf(&mut self.fields.more, "indent_left"), "Indent left", &fmt_pt(rp.indent_left));
-        let firstl = field(ui, buf(&mut self.fields.more, "indent_first"), "First line", &fmt_pt(rp.indent_first));
+        });
+        let pt_model = |a: &Agg<f64>| a.get().map(|v| fmt_pt(*v));
+        let ls = field_opt(ui, buf(&mut self.fields.more, "line_spacing"), "Line spacing", ls_model.as_deref());
+        let before_model = pt_model(&rp.space_before);
+        let before = field_opt(ui, buf(&mut self.fields.more, "space_before"), "Space before", before_model.as_deref());
+        let after_model = pt_model(&rp.space_after);
+        let after = field_opt(ui, buf(&mut self.fields.more, "space_after"), "Space after", after_model.as_deref());
+        let left_model = pt_model(&rp.indent_left);
+        let left = field_opt(ui, buf(&mut self.fields.more, "indent_left"), "Indent left", left_model.as_deref());
+        let first_model = pt_model(&rp.indent_first);
+        let firstl = field_opt(ui, buf(&mut self.fields.more, "indent_first"), "First line", first_model.as_deref());
         let mut attrs = ParaAttrs::default();
         let mut key = "";
         if let Some(t) = ls {
@@ -464,28 +490,30 @@ impl NewpubApp {
                 core::units::parse_length(t).filter(|v| *v > 0.0).map(|v| LineSpacing::Exactly(Length(v)))
             };
             if let Some(v) = v
-                && v != rp.line_spacing
+                && !rp.line_spacing.is(&v)
             {
                 attrs.line_spacing = Some(v);
                 key = "linespacing";
             }
         }
-        let len = |t: Option<String>, min: f64, cur: f64| {
-            t.and_then(|t| core::units::parse_length(&t)).filter(|v| *v >= min && (v - cur).abs() > 1e-9)
+        // A typed length applies when it parses, is at least `min`, and is not already the value everywhere.
+        let len = |t: Option<String>, min: f64, cur: &Agg<f64>| {
+            t.and_then(|t| core::units::parse_length(&t))
+                .filter(|v| *v >= min && cur.get().is_none_or(|c| (v - c).abs() > 1e-9))
         };
-        if let Some(v) = len(before, 0.0, rp.space_before) {
+        if let Some(v) = len(before, 0.0, &rp.space_before) {
             attrs.space_before = Some(Length(v));
             key = "spacebefore";
         }
-        if let Some(v) = len(after, 0.0, rp.space_after) {
+        if let Some(v) = len(after, 0.0, &rp.space_after) {
             attrs.space_after = Some(Length(v));
             key = "spaceafter";
         }
-        if let Some(v) = len(left, 0.0, rp.indent_left) {
+        if let Some(v) = len(left, 0.0, &rp.indent_left) {
             attrs.indent_left = Some(Length(v));
             key = "indentleft";
         }
-        if let Some(v) = len(firstl, -1000.0, rp.indent_first) {
+        if let Some(v) = len(firstl, -1000.0, &rp.indent_first) {
             attrs.indent_first = Some(Length(v));
             key = "indentfirst";
         }
@@ -503,8 +531,8 @@ impl NewpubApp {
         let gutter = field(ui, buf(&mut self.fields.more, "gutter"), "Gutter", &fmt_len(t.gutter.0));
         let ins = t.insets;
         let uniform = ins.left == ins.right && ins.left == ins.top && ins.left == ins.bottom;
-        let margins_model = if uniform { fmt_len(ins.left.0) } else { "mixed".into() };
-        let margins = field(ui, buf(&mut self.fields.more, "insets"), "Inner margins", &margins_model);
+        let margins_model = uniform.then(|| fmt_len(ins.left.0));
+        let margins = field_opt(ui, buf(&mut self.fields.more, "insets"), "Inner margins", margins_model.as_deref());
         let mut patch = TextFramePatch::default();
         let mut key = "";
         if let Some(n) = cols.and_then(|t| t.trim().parse::<u32>().ok()).filter(|n| (1..=20).contains(n))
@@ -718,7 +746,7 @@ impl NewpubApp {
         let id = obj.id;
         let doc = self.session.doc();
         let mut ft = std::mem::take(buf(&mut self.fields.more, "fill"));
-        let fill = color_field(ui, doc, &mut ft, "Fill color", s.fill.as_ref());
+        let fill = color_field(ui, doc, &mut ft, "Fill color", s.fill.as_ref(), "none");
         *buf(&mut self.fields.more, "fill") = ft;
         let mut no_fill = false;
         ui.horizontal(|ui| {
@@ -729,7 +757,7 @@ impl NewpubApp {
         let doc = self.session.doc();
         let stroke = s.stroke.clone();
         let mut lt = std::mem::take(buf(&mut self.fields.more, "line"));
-        let line = color_field(ui, doc, &mut lt, "Line color", stroke.as_ref().map(|s| &s.color));
+        let line = color_field(ui, doc, &mut lt, "Line color", stroke.as_ref().map(|s| &s.color), "none");
         *buf(&mut self.fields.more, "line") = lt;
         let width_model = stroke.as_ref().map(|s| fmt_num(s.width.0)).unwrap_or_default();
         let width = field(ui, buf(&mut self.fields.more, "line_width"), "Line width", &width_model);

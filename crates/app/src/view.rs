@@ -192,6 +192,7 @@ impl NewpubApp {
             Some(c) if self.editing_frame() == Some(c.frame) => serde_json::json!([c.range().start, c.range().end]),
             _ => serde_json::Value::Null,
         };
+        v["text_format"] = self.format_view();
     }
 
     /// The frame being edited, if it is still selected.

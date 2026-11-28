@@ -1,0 +1,192 @@
+id: UI-FM-001
+title: Mixed formatting in the Format panel — the Text and Paragraph cards read the whole range they act on, a value that differs is blank and its button not pressed, a click turns the style on for all of it (off when it is on everywhere), a typed size applies to all of it, alignment over mixed paragraphs, Cmd+I follows the same rule, undo and redo, save / open through the dialogs
+covers: [UI-32]
+ui: true
+steps:
+  # --- no text box yet: the panel shows no text cards
+  - expect: {query: {q: view}, path: /text_format, is_null: true}
+  - click: {label: "Text Box"}
+  - drag: {from: [1in, 1in], to: [6in, 3in]}
+  - type: {text: "Spring Fair"}
+  - key: {key: "Enter"}
+  - type: {text: "Stalls open at ten."}
+  - expect: {query: {q: page_objects, page: 0}, path: /0, gt: 0, as: f}
+  - expect: {query: {q: story_text, target: $f}, equals: "Spring Fair\nStalls open at ten."}
+
+  # --- the first paragraph selected: Bold and a size of 24 reach only it, and the card reads the selection
+  - key: {key: "ArrowUp"}
+  - key: {key: "Home"}
+  - key: {key: "End", shift: true}
+  - expect: {query: {q: view}, path: /text_selection, equals: [0, 11]}
+  - expect: {query: {q: view}, path: /text_format/bold, equals: false}
+  - click: {label: "Bold"}
+  - fill: {label: "Font size", text: "24"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /bold, equals: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /size, equals: 24}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /bold, equals: false}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /size, equals: 11}
+  - expect: {query: {q: view}, path: /text_format/bold, equals: true}
+  - expect: {query: {q: view}, path: /text_format/size, equals: 24}
+  - expect: {query: {q: view}, path: /text_format/mixed_text, equals: false}
+
+  # --- Escape leaves editing with the box selected: the cards describe the whole story, bold and size mixed
+  - key: {key: "Escape"}
+  - expect: {query: {q: view}, path: /editing, equals: false}
+  - expect: {query: {q: view}, path: /selection, equals: [$f]}
+  - expect: {query: {q: view}, path: /text_format/bold, equals: null}
+  - expect: {query: {q: view}, path: /text_format/size, is_null: true}
+  - expect: {query: {q: view}, path: /text_format/mixed_text, equals: true}
+  - expect: {query: {q: view}, path: /text_format/font, equals: "Carlito"}
+  - expect: {query: {q: view}, path: /text_format/italic, equals: false}
+  - expect: {query: {q: view}, path: /text_format/underline, equals: false}
+  - expect: {query: {q: view}, path: /text_format/color, equals: "#000000"}
+  - expect: {query: {q: view}, path: /text_format/align, equals: "left"}
+  - expect: {query: {q: view}, path: /text_format/bullets, equals: false}
+  - expect: {query: {q: view}, path: /text_format/line_spacing, equals: {multiple: 1.0}}
+  - expect: {query: {q: view}, path: /text_format/mixed_paragraphs, equals: false}
+
+  # --- Bold on the mixed range turns it on everywhere, as one undo step; undo, redo; Bold when on everywhere turns it off
+  - expect: {query: {q: history}, path: /undo, gt: 0, as: u}
+  - click: {label: "Bold"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /bold, equals: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /bold, equals: true}
+  - expect: {query: {q: view}, path: /text_format/bold, equals: true}
+  - expect: {query: {q: history}, path: /undo, equals: $u+1}
+  - click: {label: "Undo"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /bold, equals: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /bold, equals: false}
+  - expect: {query: {q: view}, path: /text_format/bold, equals: null}
+  - expect: {query: {q: history}, path: /undo, equals: $u}
+  - click: {label: "Redo"}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /bold, equals: true}
+  - expect: {query: {q: view}, path: /text_format/bold, equals: true}
+  - click: {label: "Bold"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /bold, equals: false}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /bold, equals: false}
+  - expect: {query: {q: view}, path: /text_format/bold, equals: false}
+  - expect: {query: {q: history}, path: /undo, equals: $u+2}
+
+  # --- a size typed into the blank field applies to the whole story, as one undo step
+  - fill: {label: "Font size", text: "14"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /size, equals: 14}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /size, equals: 14}
+  - expect: {query: {q: view}, path: /text_format/size, equals: 14}
+  - expect: {query: {q: view}, path: /text_format/mixed_text, equals: false}
+  - expect: {query: {q: history}, path: /undo, equals: $u+3}
+
+  # --- mixed alignment: Center on the first paragraph only, then Align Right from outside editing reaches both
+  - expect: {query: {q: char_box, target: $f, at: 0}, path: /page_baseline, gt: 72, as: y1}
+  - expect: {query: {q: char_box, target: $f, at: 12}, path: /page_baseline, gt: $y1, as: y2}
+  - dump: {query: {q: frame_lines, frame: $f}, file: lines.json}
+  - click_at: [1.2in, $y1-4]
+  - expect: {query: {q: view}, path: /editing, equals: true}
+  - expect: {query: {q: view}, path: /text_selection/0, lt: 12}
+  - click: {label: "Center"}
+  - expect: {query: {q: para_attrs, target: $f, at: 0}, path: /align, equals: "center"}
+  - expect: {query: {q: para_attrs, target: $f, at: 12}, path: /align, equals: "left"}
+  - expect: {query: {q: view}, path: /text_format/align, equals: "center"}
+  - key: {key: "Escape"}
+  - expect: {query: {q: view}, path: /text_format/align, equals: null}
+  - expect: {query: {q: view}, path: /text_format/mixed_paragraphs, equals: true}
+  - expect: {query: {q: view}, path: /text_format/bullets, equals: false}
+  - expect: {query: {q: history}, path: /undo, equals: $u+4}
+  - click: {label: "Align Right"}
+  - expect: {query: {q: para_attrs, target: $f, at: 0}, path: /align, equals: "right"}
+  - expect: {query: {q: para_attrs, target: $f, at: 12}, path: /align, equals: "right"}
+  - expect: {query: {q: view}, path: /text_format/align, equals: "right"}
+  - expect: {query: {q: view}, path: /text_format/mixed_paragraphs, equals: false}
+  - expect: {query: {q: history}, path: /undo, equals: $u+5}
+  - click: {label: "Undo"}
+  - expect: {query: {q: para_attrs, target: $f, at: 0}, path: /align, equals: "center"}
+  - expect: {query: {q: para_attrs, target: $f, at: 12}, path: /align, equals: "left"}
+  - expect: {query: {q: view}, path: /text_format/align, equals: null}
+
+  # --- the shortcut rule: Italic on the first paragraph; a caret in the second without a selection, Cmd+I makes all of it italic
+  - click_at: [1.2in, $y1-4]
+  - key: {key: "Home"}
+  - key: {key: "End", shift: true}
+  - expect: {query: {q: view}, path: /text_selection, equals: [0, 11]}
+  - click: {label: "Italic"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /italic, equals: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /italic, equals: false}
+  - expect: {query: {q: view}, path: /text_format/italic, equals: true}
+  - click_at: [1.2in, $y2-4]
+  - expect: {query: {q: view}, path: /text_selection/0, gte: 12, as: caret}
+  - expect: {query: {q: view}, path: /text_selection/1, equals: $caret}
+  - expect: {query: {q: view}, path: /text_format/italic, equals: null}
+  - expect: {query: {q: view}, path: /text_format/mixed_text, equals: true}
+  - expect: {query: {q: view}, path: /text_format/align, equals: "left"}
+  - key: {key: "I", command: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /italic, equals: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /italic, equals: true}
+  - expect: {query: {q: view}, path: /text_format/italic, equals: true}
+  - key: {key: "I", command: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /italic, equals: false}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /italic, equals: false}
+  - key: {key: "Escape"}
+  - expect: {query: {q: view}, path: /text_format/italic, equals: false}
+  - expect: {query: {q: view}, path: /text_format/align, equals: null}
+
+  # --- a mixed font: the box stays blank ("Mixed") and the panel changes nothing on its own; a pick applies to all of it
+  - click_at: [1.2in, $y1-4]
+  - key: {key: "Home"}
+  - key: {key: "End", shift: true}
+  - click: {label: "Font"}
+  - click: {label: "Liberation Serif"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /font, equals: "Liberation Serif"}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /font, equals: "Carlito"}
+  - key: {key: "Escape"}
+  - expect: {query: {q: history}, path: /undo, gt: 0, as: u2}
+  - expect: {query: {q: view}, path: /text_format/font, equals: null}
+  - expect: {query: {q: view}, path: /text_format/mixed_text, equals: true}
+  - hover: {label: "Font"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /font, equals: "Liberation Serif"}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /font, equals: "Carlito"}
+  - expect: {query: {q: history}, path: /undo, equals: $u2}
+  - click: {label: "Font"}
+  - click: {label: "Liberation Sans"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /font, equals: "Liberation Sans"}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /font, equals: "Liberation Sans"}
+  - expect: {query: {q: view}, path: /text_format/font, equals: "Liberation Sans"}
+  - expect: {query: {q: history}, path: /undo, equals: $u2+1}
+  - click: {label: "Undo"}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /font, equals: "Carlito"}
+  - expect: {query: {q: view}, path: /text_format/font, equals: null}
+  - expect: {query: {q: view}, path: /text_format/style, equals: "None"}
+
+  # --- the formatting survives a save and an open through the dialogs; the reopened box reads the same mixed state
+  - expect_roundtrip: {}
+  - click: {label: "Save"}
+  - fill: {label: "File name", text: "mixed-format.npub"}
+  - click: {label: "Save File"}
+  - expect: {query: {q: session}, path: /dirty, equals: false}
+  - click: {label: "New"}
+  - click: {label: "Create"}
+  - expect: {query: {q: object_count, page: 0}, equals: 0}
+  - expect: {query: {q: view}, path: /text_format, is_null: true}
+  - click: {label: "Open"}
+  - expect_ui: {label: "Recent: mixed-format.npub"}
+  - click: {label: "Recent: mixed-format.npub"}
+  - expect: {query: {q: page_objects, page: 0}, equals: [$f]}
+  - expect: {query: {q: story_text, target: $f}, equals: "Spring Fair\nStalls open at ten."}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /size, equals: 14}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /size, equals: 14}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /bold, equals: false}
+  - expect: {query: {q: para_attrs, target: $f, at: 0}, path: /align, equals: "center"}
+  - expect: {query: {q: para_attrs, target: $f, at: 12}, path: /align, equals: "left"}
+  - expect: {query: {q: view}, path: /selection, len: 0}
+  - expect: {query: {q: view}, path: /text_format, is_null: true}
+  - click_at: [2in, 2.5in]
+  - expect: {query: {q: view}, path: /selection, equals: [$f]}
+  - expect: {query: {q: view}, path: /editing, equals: false}
+  - expect: {query: {q: view}, path: /text_format/size, equals: 14}
+  - expect: {query: {q: view}, path: /text_format/bold, equals: false}
+  - expect: {query: {q: view}, path: /text_format/mixed_text, equals: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /font, equals: "Liberation Serif"}
+  - expect: {query: {q: view}, path: /text_format/font, equals: null}
+  - expect: {query: {q: view}, path: /text_format/align, equals: null}
+  - expect: {query: {q: view}, path: /text_format/mixed_paragraphs, equals: true}
+  # Escape with nothing being edited clears the selection: no text cards
+  - key: {key: "Escape"}
+  - expect: {query: {q: view}, path: /selection, len: 0}
+  - expect: {query: {q: view}, path: /text_format, is_null: true}

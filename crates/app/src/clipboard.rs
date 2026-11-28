@@ -3,7 +3,7 @@
 
 use crate::NewpubApp;
 use newpub_engine::SessionAction;
-use newpub_engine::core::{CharAttrs, Command, Rect};
+use newpub_engine::core::{Command, Rect};
 
 impl NewpubApp {
     /// Copy (or cut) the selected text while editing, else the selected objects.
@@ -110,21 +110,17 @@ impl NewpubApp {
         }
     }
 
-    /// Cmd+B / Cmd+I / Cmd+U while editing: toggles bold, italic or underline on the selection (or the story).
+    /// Cmd+B / Cmd+I / Cmd+U while editing: the Text card's Bold, Italic or Underline button on the selection (or
+    /// the story): on for all of it unless it is on everywhere, then off.
     pub(crate) fn toggle_char_style(&mut self, key: egui::Key) {
+        use crate::format_state::CharToggle;
         let Some(frame) = self.edit_target() else { return };
-        let Some(target) = self.story_id(frame) else { return };
-        let (start, end) = self.text_target_range(frame);
-        let at = start.unwrap_or(0);
-        let Ok(v) = self.session.query(&newpub_engine::Query::CharAttrs { target, at }) else { return };
-        let on = |k: &str| v.get(k).and_then(|b| b.as_bool()).unwrap_or(false);
-        let mut attrs = CharAttrs::default();
-        match key {
-            egui::Key::B => attrs.bold = Some(!on("bold")),
-            egui::Key::I => attrs.italic = Some(!on("italic")),
-            _ => attrs.underline = Some(!on("underline")),
-        }
-        self.act(Command::FormatChars { target, start, end, attrs });
+        let toggle = match key {
+            egui::Key::B => CharToggle::Bold,
+            egui::Key::I => CharToggle::Italic,
+            _ => CharToggle::Underline,
+        };
+        self.toggle_char(frame, toggle);
     }
 }
 
