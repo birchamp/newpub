@@ -151,7 +151,10 @@ output consistent. Imposition (booklet, n-up) maps pages onto sheets as transfor
   widget sets its AccessKit label, which is what UI journeys click.
 - **Shell:** `shell.rs` draws the gradient header, the tabbed ribbon (Home, Insert, Page Design, Mailings, Review,
   View; every tab the same height) and the status bar. Each non-Home tab lives in `tabs/` with its own window state.
-- **Panels:** `pages.rs` (thumbnails), `inspector.rs` (Format panel), `view.rs` (canvas, rulers, zoom), `files.rs`
+- **Panels:** `pages.rs` (thumbnails), `inspector.rs` (Format panel; its Text and Paragraph cards describe the whole
+  target range through `format_state.rs`: a value the range does not share is blank with the hint "Mixed", a button that
+  is not pressed turns its style on for all of it, and the `view` query reports the same summary as `text_format`),
+  `view.rs` (canvas, rulers, zoom), `files.rs`
   (Save, Open, Export As, Insert Picture; `dialog_window` centres every dialog, Escape cancels), `picker.rs`
   (start screen).
 - **Text editing:** `text_edit.rs` keeps a `Caret {frame, pos, anchor}` in story offsets and hit-tests against the
@@ -255,6 +258,7 @@ file-level copyleft. The format notes are in crates/io-pub/FORMAT-NOTES.md.
 | 2026-10-09 | App only (no engine changes): `ViewState.link_from`, `cell_extent`, `guide_drag`, `canvas_area`; `Dialog::InsertText`, `Dialog::SaveTemplate`; app `view` query reports `table_cell` and `table_selection`; page renders capped at the GPU's maximum texture side. Runner: widgets are scrolled into view with the mouse wheel before `click`/`fill`, Shift is held for a whole shift-click, a control is preferred over a caption with the same name, `step_dt` 1/30 s | UI-19..UI-23 |
 | 2026-11-14 | App only (no engine changes): the overflow badge is a widget in the flow overlay (`flow_ui::badge_overlay`) and the Text flow actions are shared (`flow_ui::{TextFlowState, TextFlowAction, text_flow_menu}`) by the badge menu, the canvas menu and the Text box card. Runner: `click` takes `last: true` (the last widget with that name, for a menu entry a panel button shares it with); when several widgets share a name, a Button is preferred over a Label, as a text field and a combo box already were | UI-30 |
 | 2026-11-21 | Engine: `Session::snapping()`, `Query::Session` reports `snapping`, and `Query::Snap` skips objects on hidden layers as it skips hidden objects. App: drawing-tool drags snap both corners through the same query (`NewpubApp.drawing`, `snap_ui::DrawStart`; the press corner once, the dragged corner every frame), a flipped Line is one undo step (`BeginGroup`/`EndGroup`), the Page Design button and the `view` query read the engine's snapping flag instead of a copy, and Shrink Text on Overflow / the Autofit choice target the story's first box (`flow_ui::autofit_frame`). No core, io or `.npub` change | UI-31, review findings on #5 and #6 |
+| 2026-11-28 | App only (no engine changes): `format_state.rs` (`Agg<T>`, `TextSummary`, `ParaSummary`, `CharToggle`; `NewpubApp::{text_cards_target, text_summary, para_summary, toggle_char, format_view}`); the Format panel's Text and Paragraph cards and Cmd+B / I / U read and toggle through them; the app `view` query reports `text_format` (each value `null` when mixed, the object `null` without a text target). No core, engine, io or `.npub` change | UI-32 |
 
 ## 12. Predecessor survey (NewsPub, Electron + React + TS) and what we adopt
 

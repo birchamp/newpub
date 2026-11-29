@@ -8,6 +8,7 @@ mod clipboard;
 mod dup;
 mod files;
 mod flow_ui;
+mod format_state;
 mod freeform;
 mod guard;
 mod guides_ui;
