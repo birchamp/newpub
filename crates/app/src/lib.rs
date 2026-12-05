@@ -150,8 +150,15 @@ pub struct NewpubApp {
     pub fitted: bool,
     /// Size of the canvas viewport from the last frame (for "fit").
     canvas_size: Vec2,
-    /// Corner handle being dragged: object, corner index (0 TL, 1 TR, 2 BL, 3 BR), original rect.
+    /// Resize handle being dragged: object, handle index (0 TL, 1 TR, 2 BL, 3 BR, 4 top, 5 bottom, 6 left,
+    /// 7 right), original rect.
     resizing: Option<(Id, usize, Rect)>,
+    /// The live resize or drawing drag keeps proportions (snap_ui.rs): Shift read every frame, against the
+    /// default of what is dragged (a picture's corner keeps them without Shift).
+    proportional: bool,
+    /// The resized object's corner default, taken once when the drag began so a document change under the
+    /// drag (an agent's, or an undo) cannot swap the rule between frames.
+    resize_default: bool,
     /// A marquee drag with the Select tool over empty page: the selection kept under it (what Shift adds to;
     /// empty otherwise). The rectangle itself is `drag_start`..`drag_now`.
     marquee: Option<Vec<Id>>,
@@ -258,6 +265,8 @@ impl NewpubApp {
             fitted: false,
             canvas_size: Vec2::ZERO,
             resizing: None,
+            proportional: false,
+            resize_default: false,
             marquee: None,
             snap: snap_ui::SnapState::default(),
             drawing: None,
@@ -461,6 +470,8 @@ impl NewpubApp {
     pub(crate) fn reset_gesture(&mut self) {
         self.moving = None;
         self.resizing = None;
+        self.proportional = false;
+        self.resize_default = false;
         self.marquee = None;
         self.snap = snap_ui::SnapState::default();
         self.drawing = None;
@@ -895,12 +906,31 @@ impl NewpubApp {
         None
     }
 
+    /// A corner drag of this object keeps its proportions without Shift: a picture frame that holds a
+    /// picture (Publisher's rule; a free corner drag would stretch or crop the photo). Shift flips the default.
+    pub(crate) fn corner_default_proportional(&self, id: Id) -> bool {
+        matches!(self.session.doc().objects.get(&id).map(|o| &o.kind), Some(ObjectKind::Image(img)) if img.asset.is_some())
+    }
+
+    /// The live drag keeps proportions (or a line's direction): a corner resize of a rect with a defined aspect,
+    /// or a drawing drag, with `proportional` set. What the status bar and the `view` query report.
+    pub(crate) fn constrained(&self) -> bool {
+        self.proportional
+            && (self.drawing.is_some() || self.resizing.is_some_and(|(_, h, r)| snap_ui::aspect_defined(r, h)))
+    }
+
     /// The rect of the object being resized, for the current pointer position.
     fn resize_preview(&self) -> Option<(Id, Rect)> {
         let (id, handle, orig) = self.resizing?;
         let (a, b) = (self.drag_start?, self.drag_now?);
+        let raw = (b - a) / self.zoom;
+        if self.proportional && snap_ui::aspect_defined(orig, handle) {
+            // The leading axis (already the only one `snap.delta` moves) is where the pointer or the snap target
+            // is; the other side follows the original proportions from the fixed anchor corner.
+            return Some((id, snap_ui::aspect_resize(orig, handle, raw, self.snap.delta)));
+        }
         // The snap moves only the dragged edges, which are exactly the ones the pointer offset moves.
-        let d = (b - a) / self.zoom + self.snap.delta;
+        let d = raw + self.snap.delta;
         let (dx, dy) = (d.x as f64, d.y as f64);
         let (mut x0, mut y0, mut x1, mut y1) = (orig.x, orig.y, orig.right(), orig.bottom());
         match handle {
@@ -989,11 +1019,7 @@ impl NewpubApp {
         if resp.drag_started() {
             // egui reports a drag once the pointer has moved; the gesture began at the press origin. A gesture
             // that never saw its release (the document was replaced under it) must not shape this one.
-            self.moving = None;
-            self.resizing = None;
-            self.marquee = None;
-            self.snap = snap_ui::SnapState::default();
-            self.drawing = None;
+            self.reset_gesture();
             self.drag_start = resp.ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
             // Shift as held when the drag begins (egui keeps no modifiers for the press itself).
             let shift = resp.ctx.input(|i| i.modifiers.shift);
@@ -1010,6 +1036,7 @@ impl NewpubApp {
             {
                 if let Some(h) = self.handle_at(p) {
                     self.resizing = Some(h);
+                    self.resize_default = self.corner_default_proportional(h.0);
                 } else {
                     let (x, y) = self.screen_to_page(p);
                     match self.hit(x, y) {
@@ -1045,8 +1072,15 @@ impl NewpubApp {
                 }
             }
         }
-        // Alt is read every frame, so pressing or releasing it in the middle of a drag takes effect at once.
-        let alt = resp.ctx.input(|i| i.modifiers.alt);
+        // Alt and Shift are read every frame, so pressing or releasing them in the middle of a drag takes effect
+        // at once. Shift keeps proportions (or frees a picture's corner, whose default is to keep them); the
+        // flag is settled before each snap, so the release uses the same rule as the last preview.
+        let (alt, shift) = resp.ctx.input(|i| (i.modifiers.alt, i.modifiers.shift));
+        self.proportional = match (self.resizing, &self.drawing) {
+            (Some(_), _) => shift != self.resize_default,
+            (None, Some(_)) => shift,
+            _ => false,
+        };
         if resp.dragged() {
             self.drag_now = resp.interact_pointer_pos();
             if let (Some(m), Some(a), Some(b)) = (self.moving.as_mut(), self.drag_start, self.drag_now) {
@@ -1059,10 +1093,7 @@ impl NewpubApp {
         if resp.drag_stopped() && self.view.guide_drag.is_some() {
             let area = self.view.canvas_area;
             self.drop_guide(resp.interact_pointer_pos().or(resp.ctx.pointer_latest_pos()), area);
-            self.snap = snap_ui::SnapState::default();
-            self.drawing = None;
-            self.drag_start = None;
-            self.drag_now = None;
+            self.reset_gesture();
             return;
         }
         if resp.drag_stopped() {
@@ -1100,12 +1131,7 @@ impl NewpubApp {
                     self.create_object(corners);
                 }
             }
-            self.resizing = None;
-            self.marquee = None;
-            self.snap = snap_ui::SnapState::default();
-            self.drawing = None;
-            self.drag_start = None;
-            self.drag_now = None;
+            self.reset_gesture();
         }
         if resp.clicked()
             && let Some(p) = resp.interact_pointer_pos()
