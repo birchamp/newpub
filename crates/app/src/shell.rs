@@ -317,6 +317,18 @@ impl NewpubApp {
                     ui.label(
                         egui::RichText::new(ic::ARROWS_OUT_CARDINAL).font(theme::icon_font(14.0)).color(p.text_muted),
                     );
+                    // The live constraint, so a corner that does not follow the pointer exactly explains
+                    // itself. Leftmost in this group, so its coming and going moves nothing else.
+                    if self.constrained() {
+                        let line = self.drawing.is_some() && self.tool == Tool::Line;
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(if line { "Horizontal, vertical or 45°" } else { "Proportional" })
+                                .color(p.text_muted)
+                                .size(12.0),
+                        )
+                        .on_hover_text("Shift constrains the drag; release it to drag freely");
+                    }
                 }
             });
         });

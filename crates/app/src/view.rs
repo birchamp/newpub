@@ -176,6 +176,15 @@ impl NewpubApp {
     pub(crate) fn view_extra(&self, v: &mut serde_json::Value) {
         v["units"] = units_code(self.view.units).into();
         v["snapping"] = self.session.snapping().into();
+        // Whether a corner drag keeps proportions: the live gesture's rule while one is dragged, else the default
+        // a corner drag of the first selected object would have without Shift; null with nothing selected.
+        v["constrain"] = match (self.resizing.is_some() || self.drawing.is_some(), self.selection.first()) {
+            (true, _) => Some(self.constrained()),
+            (false, Some(id)) => Some(self.corner_default_proportional(*id)),
+            (false, None) => None,
+        }
+        .map(|p| if p { "proportional" } else { "free" })
+        .into();
         v["scroll"] = serde_json::json!([self.view.scroll.x, self.view.scroll.y]);
         v["spread"] = self.view.spread.into();
         v["visible_pages"] = serde_json::json!(self.visible_pages());

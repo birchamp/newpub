@@ -7,6 +7,14 @@
 //!
 //! The engine decides (`Query::Snap`, which also honours "Snap to Guides" off); this module only asks it with the
 //! right rectangle, keeps the answer for the frame and draws it. Nudging with the arrow keys never snaps.
+//!
+//! Proportions (UI-33). A corner drag keeps the object's proportions when `NewpubApp.proportional` is set: Shift
+//! read every frame, like Alt, against the default of what is dragged (a picture's corner keeps them without
+//! Shift, and Shift then frees it). The anchor corner never moves; the axis the pointer pulled furthest, relative
+//! to the original size, leads, and only that edge snaps and shows its line; the other side follows the original
+//! aspect. The same Shift makes a drawing drag a square, a circle or a 0°, 45° or 90° line: the longer pointer
+//! offset leads (for a line, the nearest of the eight directions decides) and only it snaps. Edge handles are
+//! always free, and so is a corner of a rect thinner than 1 pt, whose aspect is undefined.
 
 use crate::{NewpubApp, Tool, fmt_num};
 use egui::{Color32, Pos2, Stroke, Vec2};
@@ -62,11 +70,18 @@ impl NewpubApp {
 
     /// The corners a drawing tool has dragged out, in page points, both snapped: `(x0, y0)` where the drag began
     /// and `(x1, y1)` where the pointer is now, so the differences are negative for a line drawn leftwards or
-    /// upwards. None unless a drawing drag is live.
+    /// upwards. With Shift the dragged corner is constrained (`constrain_draw`). None unless a drawing drag is
+    /// live.
     pub(crate) fn drawing_corners(&self) -> Option<(f64, f64, f64, f64)> {
         let start = self.drawing.as_ref()?;
+        let (x0, y0) = start.origin;
         let (x, y) = self.screen_to_page(self.drag_now?);
-        Some((start.origin.0, start.origin.1, x + f64::from(self.snap.delta.x), y + f64::from(self.snap.delta.y)))
+        let (x1, y1) = if self.proportional {
+            constrain_draw((x0, y0), (x - x0, y - y0), self.snap.delta, self.tool == Tool::Line)
+        } else {
+            (x + f64::from(self.snap.delta.x), y + f64::from(self.snap.delta.y))
+        };
+        Some((x0, y0, x1, y1))
     }
 
     /// Recomputes the snap of the live move, resize or drawing drag from the raw pointer offset. `moving` is
@@ -78,12 +93,18 @@ impl NewpubApp {
             return;
         }
         let tolerance = f64::from(SNAP_PX / self.zoom.max(0.01));
-        if self.drawing.is_some() {
-            // The dragged corner of a new object: a point, so only its x and y snap, never a centre.
+        if let Some(start) = &self.drawing {
+            // The dragged corner of a new object: a point, so only its x and y snap, never a centre. A constrained
+            // drag snaps its leading axis only; the other follows it.
             let Some(b) = self.drag_now else { return };
             let (x, y) = self.screen_to_page(b);
+            let (snaps_x, snaps_y) = if self.proportional {
+                draw_axes((x - start.origin.0, y - start.origin.1), self.tool == Tool::Line)
+            } else {
+                (true, true)
+            };
             let Some((r, lines)) = self.ask_snap(Rect::new(x, y, 0.0, 0.0), Vec::new(), tolerance) else { return };
-            self.snap = SnapState { delta: Vec2::new((r.x - x) as f32, (r.y - y) as f32), lines };
+            self.snap = axis_snap(Vec2::new((r.x - x) as f32, (r.y - y) as f32), lines, snaps_x, snaps_y);
             return;
         }
         if self.tool != Tool::Select {
@@ -108,21 +129,20 @@ impl NewpubApp {
             // that the handle moves. The edge comes from the original rect plus the raw pointer offset, so a
             // handle dragged past the opposite edge still snaps the edge under the pointer.
             let d = (b - a) / self.zoom;
-            let (snaps_x, snaps_y) = handle_axes(handle);
-            let ex = (if matches!(handle, 0 | 2 | 6) { orig.x } else { orig.right() }) + f64::from(d.x);
-            let ey = (if matches!(handle, 0 | 1 | 4) { orig.y } else { orig.bottom() }) + f64::from(d.y);
+            // A proportional corner drag snaps its leading axis only: the other side is derived from it.
+            let (snaps_x, snaps_y) = if self.proportional && aspect_defined(orig, handle) {
+                match leading_axis(orig, handle, d) {
+                    Axis::X => (true, false),
+                    Axis::Y => (false, true),
+                }
+            } else {
+                handle_axes(handle)
+            };
+            let (ex, ey) = dragged_corner(orig, handle, d);
             let probe = Rect::new(ex, ey, 0.0, 0.0);
             let Some((snapped, lines)) = self.ask_snap(probe, vec![id], tolerance) else { return };
-            let dx = if snaps_x { (snapped.x - probe.x) as f32 } else { 0.0 };
-            let dy = if snaps_y { (snapped.y - probe.y) as f32 } else { 0.0 };
-            let lines = lines
-                .into_iter()
-                .filter(|(o, _)| match o {
-                    Orientation::Vertical => snaps_x,
-                    Orientation::Horizontal => snaps_y,
-                })
-                .collect();
-            self.snap = SnapState { delta: Vec2::new(dx, dy), lines };
+            let delta = Vec2::new((snapped.x - probe.x) as f32, (snapped.y - probe.y) as f32);
+            self.snap = axis_snap(delta, lines, snaps_x, snaps_y);
         }
     }
 
@@ -222,4 +242,116 @@ fn handle_axes(handle: usize) -> (bool, bool) {
         4 | 5 => (false, true),
         _ => (true, false),
     }
+}
+
+/// A snap answer reduced to the axes that may move: the other axis's delta is dropped, and so is its line.
+fn axis_snap(delta: Vec2, lines: Vec<(Orientation, f64)>, snaps_x: bool, snaps_y: bool) -> SnapState {
+    let delta = Vec2::new(if snaps_x { delta.x } else { 0.0 }, if snaps_y { delta.y } else { 0.0 });
+    let lines = lines
+        .into_iter()
+        .filter(|(o, _)| match o {
+            Orientation::Vertical => snaps_x,
+            Orientation::Horizontal => snaps_y,
+        })
+        .collect();
+    SnapState { delta, lines }
+}
+
+/// The axis a constrained drag follows; the other side is derived from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Axis {
+    X,
+    Y,
+}
+
+/// A corner handle of a rect whose proportions are defined: both sides at least 1 pt (a horizontal line's rect
+/// has no aspect to keep). Edge handles are never proportional.
+pub(crate) fn aspect_defined(orig: Rect, handle: usize) -> bool {
+    handle <= 3 && orig.w >= 1.0 && orig.h >= 1.0
+}
+
+/// The corner opposite the dragged one, which a resize never moves.
+fn anchor(orig: Rect, handle: usize) -> (f64, f64) {
+    let ax = if matches!(handle, 0 | 2 | 6) { orig.right() } else { orig.x };
+    let ay = if matches!(handle, 0 | 1 | 4) { orig.bottom() } else { orig.y };
+    (ax, ay)
+}
+
+/// Where the dragged corner (or edge) of `orig` is after the raw pointer offset `d`, before any snap.
+fn dragged_corner(orig: Rect, handle: usize, d: Vec2) -> (f64, f64) {
+    let ex = (if matches!(handle, 0 | 2 | 6) { orig.x } else { orig.right() }) + f64::from(d.x);
+    let ey = (if matches!(handle, 0 | 1 | 4) { orig.y } else { orig.bottom() }) + f64::from(d.y);
+    (ex, ey)
+}
+
+/// The axis that leads a proportional corner resize: the one the pointer changed more, relative to the original
+/// size, outwards or inwards (so a wide box pulled a little down and a lot right follows the pointer's x, and a
+/// corner pulled straight back towards the box shrinks it). Decided from the raw offset, before any snap, so a
+/// snap can never change it. Ties go to x.
+pub(crate) fn leading_axis(orig: Rect, handle: usize, d: Vec2) -> Axis {
+    let (ax, ay) = anchor(orig, handle);
+    let (cx, cy) = dragged_corner(orig, handle, d);
+    let change = |side: f64, len: f64| (side.abs() / len - 1.0).abs();
+    if change(cy - ay, orig.h) > change(cx - ax, orig.w) { Axis::Y } else { Axis::X }
+}
+
+/// A proportional corner resize of `orig`: the anchor corner stays, the leading edge goes where the pointer (raw
+/// offset `d`) plus the snap put it, and the other side follows the original aspect. Both sides stay at least
+/// 1 pt. Dragged past the anchor, the rect shrinks to that minimum and grows out on the other side.
+pub(crate) fn aspect_resize(orig: Rect, handle: usize, d: Vec2, snap_delta: Vec2) -> Rect {
+    let (ax, ay) = anchor(orig, handle);
+    let (cx, cy) = dragged_corner(orig, handle, d);
+    let scale = match leading_axis(orig, handle, d) {
+        Axis::X => (cx + f64::from(snap_delta.x) - ax).abs() / orig.w,
+        Axis::Y => (cy + f64::from(snap_delta.y) - ay).abs() / orig.h,
+    };
+    let scale = scale.max(1.0 / orig.w).max(1.0 / orig.h);
+    // The side of the anchor the corner is on: the pointer's, or the handle's own when it sits on the anchor.
+    let side = |delta: f64, own: f64| if delta == 0.0 { own } else { delta.signum() };
+    let gx = side(cx - ax, if matches!(handle, 0 | 2) { -1.0 } else { 1.0 });
+    let gy = side(cy - ay, if matches!(handle, 0 | 1) { -1.0 } else { 1.0 });
+    let (w, h) = (scale * orig.w, scale * orig.h);
+    let (x1, y1) = (ax + gx * w, ay + gy * h);
+    Rect::new(ax.min(x1), ay.min(y1), w, h)
+}
+
+/// The direction a Shift-constrained line drag takes: the nearest of the eight 45° steps from the raw offset.
+/// `(true, false)` is horizontal, `(false, true)` vertical, `(true, true)` diagonal.
+fn line_direction((dx, dy): (f64, f64)) -> (bool, bool) {
+    let octant = (dy.atan2(dx) / std::f64::consts::FRAC_PI_4).round() as i32;
+    match octant.rem_euclid(4) {
+        0 => (true, false),
+        2 => (false, true),
+        _ => (true, true),
+    }
+}
+
+/// Which axes the dragged corner of a constrained drawing drag snaps: the longer offset for a square or circle
+/// (ties to x); for a line, the axis of its direction, or the longer offset again for a diagonal.
+fn draw_axes((dx, dy): (f64, f64), line: bool) -> (bool, bool) {
+    if line {
+        match line_direction((dx, dy)) {
+            (true, true) => {}
+            dir => return dir,
+        }
+    }
+    if dy.abs() > dx.abs() { (false, true) } else { (true, false) }
+}
+
+/// The dragged corner of a constrained drawing drag from `origin` with the raw offset `d` and the snap of its
+/// leading axis: a square or circle (equal sides, the longer offset leads), or for a line one of the eight
+/// 45° directions, with the length of the leading offset.
+pub(crate) fn constrain_draw(origin: (f64, f64), d: (f64, f64), snap_delta: Vec2, line: bool) -> (f64, f64) {
+    let (dx, dy) = d;
+    let sign = |v: f64| if v < 0.0 { -1.0 } else { 1.0 };
+    let (x_only, y_only) = if line { line_direction(d) } else { (true, true) };
+    if line && (x_only, y_only) == (true, false) {
+        return (origin.0 + dx + f64::from(snap_delta.x), origin.1);
+    }
+    if line && (x_only, y_only) == (false, true) {
+        return (origin.0, origin.1 + dy + f64::from(snap_delta.y));
+    }
+    let side =
+        if dy.abs() > dx.abs() { (dy + f64::from(snap_delta.y)).abs() } else { (dx + f64::from(snap_delta.x)).abs() };
+    (origin.0 + sign(dx) * side, origin.1 + sign(dy) * side)
 }

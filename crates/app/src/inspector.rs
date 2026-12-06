@@ -290,8 +290,9 @@ impl NewpubApp {
                 "Click an object to select it. Shift-click adds another or takes one out again.",
                 "Drag across an empty part of the page to select everything inside the box; hold Shift to add to the selection.",
                 "Draw a Text Box, then type to fill it. Its corners snap to nearby guides, margins and other boxes, so it lines up without typing numbers.",
+                "Hold Shift while drawing to make a square, a circle, or a horizontal, vertical or 45° line.",
                 "Arrow keys nudge the selection; hold Shift for bigger steps.",
-                "Drag a corner handle to resize.",
+                "Drag a corner handle to resize. A picture keeps its proportions; hold Shift to keep any object's proportions (or to free a picture's). Edge handles change one side.",
                 "A red + on a text box means more text than fits: click it to continue the story in another box, or right-click it for other ways.",
                 "Select a text box to format all of its text at once. A blank value or an unpressed button means the text is mixed; the button turns its style on for all of it.",
             ] {
@@ -848,6 +849,12 @@ impl NewpubApp {
         let all = [Fit::Stretch, Fit::Fit, Fit::Fill];
         let cur = all.iter().position(|f| *f == img.fit).unwrap_or(0);
         let fit = choice(ui, "Picture fit", fits[cur], &fits);
+        if img.asset.is_some() {
+            widgets::hint(
+                ui,
+                "Corner handles keep the frame's proportions, so the picture is not squashed or cut. Hold Shift to resize freely, or drag an edge handle to change one side.",
+            );
+        }
         if let Some(a) = alt
             && a != model
         {

@@ -259,6 +259,7 @@ file-level copyleft. The format notes are in crates/io-pub/FORMAT-NOTES.md.
 | 2026-11-14 | App only (no engine changes): the overflow badge is a widget in the flow overlay (`flow_ui::badge_overlay`) and the Text flow actions are shared (`flow_ui::{TextFlowState, TextFlowAction, text_flow_menu}`) by the badge menu, the canvas menu and the Text box card. Runner: `click` takes `last: true` (the last widget with that name, for a menu entry a panel button shares it with); when several widgets share a name, a Button is preferred over a Label, as a text field and a combo box already were | UI-30 |
 | 2026-11-21 | Engine: `Session::snapping()`, `Query::Session` reports `snapping`, and `Query::Snap` skips objects on hidden layers as it skips hidden objects. App: drawing-tool drags snap both corners through the same query (`NewpubApp.drawing`, `snap_ui::DrawStart`; the press corner once, the dragged corner every frame), a flipped Line is one undo step (`BeginGroup`/`EndGroup`), the Page Design button and the `view` query read the engine's snapping flag instead of a copy, and Shrink Text on Overflow / the Autofit choice target the story's first box (`flow_ui::autofit_frame`). No core, io or `.npub` change | UI-31, review findings on #5 and #6 |
 | 2026-11-28 | App only (no engine changes): `format_state.rs` (`Agg<T>`, `TextSummary`, `ParaSummary`, `CharToggle`; `NewpubApp::{text_cards_target, text_summary, para_summary, toggle_char, format_view}`); the Format panel's Text and Paragraph cards and Cmd+B / I / U read and toggle through them; the app `view` query reports `text_format` (each value `null` when mixed, the object `null` without a text target). No core, engine, io or `.npub` change | UI-32 |
+| 2026-12-05 | App only (no engine changes): a corner-handle drag of a picture frame that holds a picture keeps the frame's proportions by default and Shift frees it; Shift keeps any other object's proportions on a corner drag and constrains a drawing drag to a square, a circle or a 0°, 45° or 90° line (`NewpubApp.proportional`, read from Shift every frame as Alt is; `snap_ui::{aspect_resize, constrain_draw, leading_axis}`). With a constraint only the leading axis (the larger scale factor, or the longer pointer offset while drawing) snaps and shows its alignment line; the other side follows the original aspect from the fixed anchor corner. The app `view` query reports `constrain` (`proportional` or `free`: the live gesture, else the first selected object's corner default; `null` with no selection). No core, engine, io, runner or `.npub` change | UI-33 |
 
 ## 12. Predecessor survey (NewsPub, Electron + React + TS) and what we adopt
 
@@ -286,6 +287,11 @@ both screen and PDF.
   tool snaps the same way (UI-31): the corner the drag started from once, as the drag begins, and the dragged corner
   every frame, each as a point (its x and y only, never the new object's centre); a click without a drag places the
   default-sized object where the pointer is, unsnapped.
+- Proportions (UI-33): a corner drag of a picture that holds a picture keeps the frame's proportions, and Shift
+  frees it; Shift keeps any other object's proportions from a corner handle and makes a drawn box a square, an
+  ellipse a circle and a line horizontal, vertical or 45°. The anchor corner never moves; the side the pointer
+  pulled furthest (relative to the original size) leads, is the only one that snaps and shows its line, and the
+  other side follows the aspect. Edge handles stay free (Publisher's behaviour; its Shift rule for corners).
 - Undo grouping: a typing burst is one step (we coalesce on contiguous insertion; the predecessor used 900 ms), and a drag
   gesture is one step.
 - Spread view: page 1 alone on the right, then 2+3, 4+5 (matches Publisher's facing-pages display and our `spreads` query).

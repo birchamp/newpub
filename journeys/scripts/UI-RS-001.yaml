@@ -1,0 +1,289 @@
+id: UI-RS-001
+title: Proportional resize on the canvas — a corner drag of a picture frame keeps its proportions by default and Shift frees it, an edge handle is always free, Shift on a text box's corner keeps its proportions, the anchor corner never moves, only the leading edge snaps and the other side follows the aspect exactly, a corner drag of one object in a multiple selection resizes only that object, Shift while drawing makes a square, a circle and a 0° or 45° line, each drag is one undo step, the view query reports the default, and the rects survive save / open
+covers: [UI-33]
+ui: true
+steps:
+  # --- Letter page, 36 pt margins: the vertical targets are 0, 36, 306, 576, 612 and the horizontal ones 0, 36,
+  # 396, 756, 792, plus the edges and centres of the other objects on the page at the time of a drag. The harness
+  # zoom is about 0.71, so the snap distance (6 screen px) is about 8.4 pt: snapped cases end 3 pt from a target,
+  # unsnapped pointer positions 16 pt or more from every target that exists at that moment.
+  - expect: {query: {q: object_count, page: 0}, equals: 0}
+  - expect: {query: {q: view}, path: /tool, equals: Select}
+  - expect: {query: {q: view}, path: /snapping, equals: true}
+  - expect: {query: {q: view}, path: /zoom, gt: 0.6}
+  - expect: {query: {q: view}, path: /zoom, lt: 1.0}
+  - expect: {query: {q: view}, path: /constrain, is_null: true}
+
+  # --- 1. the picture: photo.png is 400 × 300 px, placed at 300 × 225 pt centred between the margins at the top
+  # margin. It is selected, and a corner drag of a picture frame keeps proportions by default.
+  - click: {label: "Picture"}
+  - fill: {label: "Picture file", text: "fixtures/photo.png"}
+  - click: {label: "Place Picture"}
+  - expect: {query: {q: object_count, page: 0}, equals: 1}
+  - expect: {query: {q: page_objects, page: 0}, path: /0, gt: 0, as: p}
+  - expect: {query: {q: object, id: $p}, path: /rect, equals: {x: 156, y: 36, w: 300, h: 225}}
+  - expect: {query: {q: object, id: $p}, path: /kind/fit, equals: stretch}
+  - expect: {query: {q: view}, path: /selection, equals: [$p]}
+  - expect: {query: {q: view}, path: /constrain, equals: proportional}
+  - expect: {query: {q: history}, path: /undo, gt: 0, as: undo0}
+
+  # --- 2. the bottom-right corner (456, 261) dragged to (556, 300), no Shift: the pointer scaled x by 400/300 and
+  # y by 264/225, so x leads and the picture becomes 400 × 300 from its fixed top-left corner. 556 is 20 pt from
+  # the right margin and nothing is near, so nothing snaps. One undo step; undo restores 300 × 225 exactly, redo
+  # (Cmd+Shift+Z) the 400 × 300.
+  - drag: {from: [456, 261], to: [556, 300]}
+  - expect: {query: {q: object, id: $p}, path: /rect/x, equals: 156}
+  - expect: {query: {q: object, id: $p}, path: /rect/y, equals: 36}
+  - expect: {query: {q: object, id: $p}, path: /rect/w, approx: [400, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, approx: [300, 1.5]}
+  - expect: {query: {q: view}, path: /selection, equals: [$p]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+1}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: object, id: $p}, path: /rect, equals: {x: 156, y: 36, w: 300, h: 225}}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0}
+  - key: {key: "Z", command: true, shift: true}
+  - expect: {query: {q: object, id: $p}, path: /rect/x, equals: 156}
+  - expect: {query: {q: object, id: $p}, path: /rect/w, approx: [400, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, approx: [300, 1.5]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+1}
+
+  # a corner pulled straight back towards the box shrinks it: the bottom-right corner (556, 336) dragged to
+  # (506, 336) changes x by 350/400 and y not at all, so x leads and the picture becomes 350 × 262.5 from its fixed
+  # top-left corner. 506 is 70 pt from the right margin. Undone again.
+  - drag: {from: [556, 336], to: [506, 336]}
+  - expect: {query: {q: object, id: $p}, path: /rect/x, equals: 156}
+  - expect: {query: {q: object, id: $p}, path: /rect/y, equals: 36}
+  - expect: {query: {q: object, id: $p}, path: /rect/w, approx: [350, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, approx: [262.5, 1.5]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+2}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: object, id: $p}, path: /rect/w, approx: [400, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, approx: [300, 1.5]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+1}
+
+  # --- 3. the same corner (556, 336) dragged to (573, 330): x leads (417/400 against 294/300) and the right edge,
+  # 3 pt short of the right margin, snaps onto 576: w = 420 and h follows the 4:3 aspect exactly, 315. The anchor
+  # does not move.
+  - drag: {from: [556, 336], to: [573, 330]}
+  - expect: {query: {q: object, id: $p}, path: /rect/x, equals: 156}
+  - expect: {query: {q: object, id: $p}, path: /rect/y, equals: 36}
+  - expect: {query: {q: object, id: $p}, path: /rect/w, approx: [420, 0.05]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, approx: [315, 0.05], as: ph}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+2}
+  - expect_ui: {label: "2.17, 0.5 · 5.83 × 4.38 in"}
+
+  # --- 4. an edge handle is always free: the right-edge midpoint (576, 193.5) dragged to 536 (40 pt from the
+  # margin, 230 from the page centre) narrows the picture to 380 wide; the height stays 315
+  - drag: {from: [576, 193.5], to: [536, 193.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/x, equals: 156}
+  - expect: {query: {q: object, id: $p}, path: /rect/y, equals: 36}
+  - expect: {query: {q: object, id: $p}, path: /rect/w, approx: [380, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, approx: [$ph, 0.001]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+3}
+
+  # --- 5. Shift frees a picture's corner: the bottom-right corner (536, 351) dragged with Shift to (516, 300)
+  # lands where the pointer is, 360 × 264 (a proportional drag would have followed x and kept h near 298).
+  # 516 is 60 pt from the right margin, 300 is 96 pt from the page centre line.
+  - drag: {from: [536, 351], to: [516, 300], shift: true}
+  - expect: {query: {q: object, id: $p}, path: /rect/x, equals: 156}
+  - expect: {query: {q: object, id: $p}, path: /rect/y, equals: 36}
+  - expect: {query: {q: object, id: $p}, path: /rect/w, approx: [360, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, approx: [264, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, lt: 290}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+4}
+  - expect: {query: {q: view}, path: /constrain, equals: proportional}
+
+  # --- 6. a text box T drawn from (72, 450) to (216, 522), 144 × 72: its corners are 36 pt or more from every
+  # target (the picture is now 156..516 × 36..300 with its centre at (336, 168)). Escape leaves the typing with T
+  # selected; a text box's corner drag is free by default.
+  - click: {label: "Text Box"}
+  - drag: {from: [72, 450], to: [216, 522]}
+  - expect: {query: {q: object_count, page: 0}, equals: 2}
+  - expect: {query: {q: page_objects, page: 0}, path: /1, gt: 0, as: t}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, approx: [72, 1.5], as: tx}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, approx: [450, 1.5], as: ty}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, approx: [144, 1.5]}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, approx: [72, 1.5]}
+  - expect: {query: {q: view}, path: /editing, equals: true}
+  - key: {key: "Escape"}
+  - expect: {query: {q: view}, path: /editing, equals: false}
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - expect: {query: {q: view}, path: /constrain, equals: free}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+5}
+  # Shift on T's bottom-right corner (216, 522) dragged to (276, 540) keeps 2:1: x leads (204/144 against 90/72),
+  # so T becomes 204 × 102 from its fixed top-left corner. 276 is 30 pt from the page centre line.
+  - drag: {from: [216, 522], to: [276, 540], shift: true}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, approx: [$tx, 0.001]}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, approx: [$ty, 0.001]}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, approx: [204, 1.5]}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, approx: [102, 1.5]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+6}
+  # Shift on T's top-left corner (72, 450) dragged to (39, 440): x leads (237/204 against 112/102) and the left
+  # edge, 3 pt right of the left margin, snaps onto 36. From the fixed bottom-right corner (276, 552) that is
+  # exactly 240 wide and 120 high: T is (36, 432, 240, 120).
+  - drag: {from: [72, 450], to: [39, 440], shift: true}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, approx: [36, 0.05]}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, approx: [432, 0.05]}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, approx: [240, 0.05]}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, approx: [120, 0.05]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+7}
+  # without Shift the corner is free: the bottom-right corner (276, 552) dragged to (288, 620) breaks the 2:1,
+  # T becomes 252 × 188 (2:1 would be 126 high). 288 is 18 pt from the page centre line.
+  - drag: {from: [276, 552], to: [288, 620]}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, approx: [36, 0.05]}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, approx: [432, 0.05]}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, approx: [252, 1.5], as: tw}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, approx: [188, 1.5], as: th}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, gt: 150}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+8}
+
+  # --- 7. a multiple selection: Shift-click on the picture (its centre (336, 168)) adds it to T. The picture's
+  # bottom-right corner (516, 300) dragged to (556, 320) resizes only the picture, proportionally (x leads:
+  # 400/360 against 284/264): 400 × 293.33. T does not move. 556 is 20 pt from the right margin and T's edges
+  # and centre (36, 162, 288) are far.
+  - click_at: {at: [336, 168], shift: true}
+  - expect: {query: {q: view}, path: /selection, equals: [$t, $p]}
+  - expect_ui: {label: "2 objects selected"}
+  - expect: {query: {q: view}, path: /constrain, equals: free}
+  - drag: {from: [516, 300], to: [556, 320]}
+  - expect: {query: {q: view}, path: /selection, equals: [$t, $p]}
+  - expect: {query: {q: object, id: $p}, path: /rect/x, equals: 156}
+  - expect: {query: {q: object, id: $p}, path: /rect/y, equals: 36}
+  - expect: {query: {q: object, id: $p}, path: /rect/w, approx: [400, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, approx: [293.33, 1.5]}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, approx: [36, 0.05]}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, approx: [432, 0.05]}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, equals: $tw}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, equals: $th}
+  - expect: {query: {q: history}, path: /undo, equals: $undo0+9}
+
+  # --- 8. drawing with Shift. The targets are now x 0, 36, 156, 162, 288, 306, 356, 556, 576, 612 and y 0, 36,
+  # 182.67, 329.33, 396, 432, 526, 620, 756, 792.
+  # A Rectangle from (400, 650) with Shift to (470, 685): the longer offset (70 right) leads, so it is a 70 pt
+  # square. One undo step; undo takes it away, redo brings it back.
+  - expect: {query: {q: history}, path: /undo, gt: 0, as: undo1}
+  - click: {label: "Rectangle"}
+  - expect: {query: {q: view}, path: /tool, equals: Rectangle}
+  - drag: {from: [400, 650], to: [470, 685], shift: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 3}
+  - expect: {query: {q: page_objects, page: 0}, path: /2, gt: 0, as: q}
+  - expect: {query: {q: object, id: $q}, path: /kind/kind, equals: rect}
+  - expect: {query: {q: object, id: $q}, path: /rect/x, approx: [400, 1.5]}
+  - expect: {query: {q: object, id: $q}, path: /rect/y, approx: [650, 1.5]}
+  - expect: {query: {q: object, id: $q}, path: /rect/w, approx: [70, 1.5], as: qw}
+  - expect: {query: {q: object, id: $q}, path: /rect/h, approx: [$qw, 0.001]}
+  - expect: {query: {q: view}, path: /tool, equals: Select}
+  - expect: {query: {q: view}, path: /selection, equals: [$q]}
+  - expect: {query: {q: view}, path: /constrain, equals: free}
+  - expect: {query: {q: history}, path: /undo, equals: $undo1+1}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 2}
+  - expect: {query: {q: history}, path: /undo, equals: $undo1}
+  - key: {key: "Y", command: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 3}
+  - expect: {query: {q: object, id: $q}, path: /rect/w, approx: [$qw, 0.001]}
+  - expect: {query: {q: object, id: $q}, path: /rect/h, approx: [$qw, 0.001]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo1+1}
+  # dragged across its fixed corner, a proportional resize passes through the 1 pt minimum and comes out on the
+  # other side: the square's bottom-right corner (470, 720) dragged with Shift to (380, 640), past the top-left
+  # corner (400, 650), is 20 pt left and 10 pt up of it, so y leads (60/70 of change against 50/70) and the square
+  # is 10 × 10 with its bottom-right corner on the anchor: (390, 640). 640 is 20 pt from the text box's bottom
+  # edge (620). Redo brought the square back unselected, so a click selects it first. Undone again.
+  - click_at: [435, 685]
+  - expect: {query: {q: view}, path: /selection, equals: [$q]}
+  - drag: {from: [470, 720], to: [380, 640], shift: true}
+  - expect: {query: {q: object, id: $q}, path: /rect/x, approx: [390, 1.5]}
+  - expect: {query: {q: object, id: $q}, path: /rect/y, approx: [640, 1.5]}
+  - expect: {query: {q: object, id: $q}, path: /rect/w, approx: [10, 1.5]}
+  - expect: {query: {q: object, id: $q}, path: /rect/h, approx: [10, 1.5]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo1+2}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: object, id: $q}, path: /rect/x, approx: [400, 1.5]}
+  - expect: {query: {q: object, id: $q}, path: /rect/w, approx: [$qw, 0.001]}
+  - expect: {query: {q: object, id: $q}, path: /rect/h, approx: [$qw, 0.001]}
+  - expect: {query: {q: history}, path: /undo, equals: $undo1+1}
+  # A Rectangle from (380, 460) with Shift to (573, 490): x leads (193 against 30) and the right edge, 3 pt short
+  # of the right margin, snaps onto 576: both sides are exactly 196. Deleted again.
+  - click: {label: "Rectangle"}
+  - drag: {from: [380, 460], to: [573, 490], shift: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 4}
+  - expect: {query: {q: page_objects, page: 0}, path: /3, gt: 0, as: r2}
+  - expect: {query: {q: object, id: $r2}, path: /rect/x, approx: [380, 0.05]}
+  - expect: {query: {q: object, id: $r2}, path: /rect/y, approx: [460, 0.05]}
+  - expect: {query: {q: object, id: $r2}, path: /rect/w, approx: [196, 0.05]}
+  - expect: {query: {q: object, id: $r2}, path: /rect/h, approx: [196, 0.05]}
+  - expect: {query: {q: view}, path: /selection, equals: [$r2]}
+  - key: {key: "Delete"}
+  - expect: {query: {q: object_count, page: 0}, equals: 3}
+  # An Ellipse from (380, 452) with Shift to (420, 496): the longer offset (44 down) leads, so it is a 44 pt
+  # circle. 496 is 30 pt from T's centre line 526.
+  - click: {label: "Ellipse"}
+  - expect: {query: {q: view}, path: /tool, equals: Ellipse}
+  - drag: {from: [380, 452], to: [420, 496], shift: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 4}
+  - expect: {query: {q: page_objects, page: 0}, path: /3, gt: 0, as: e}
+  - expect: {query: {q: object, id: $e}, path: /kind/kind, equals: ellipse}
+  - expect: {query: {q: object, id: $e}, path: /rect/x, approx: [380, 1.5]}
+  - expect: {query: {q: object, id: $e}, path: /rect/y, approx: [452, 1.5]}
+  - expect: {query: {q: object, id: $e}, path: /rect/h, approx: [44, 1.5], as: eh}
+  - expect: {query: {q: object, id: $e}, path: /rect/w, approx: [$eh, 0.001]}
+  - expect: {query: {q: view}, path: /selection, equals: [$e]}
+  # A Line from (380, 560) with Shift to (490, 587.5), about 14° below horizontal: it is horizontal, 110 long,
+  # with no height. 490 is 20 pt from the square's right edge (470).
+  - click: {label: "Line"}
+  - expect: {query: {q: view}, path: /tool, equals: Line}
+  - drag: {from: [380, 560], to: [490, 587.5], shift: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 5}
+  - expect: {query: {q: page_objects, page: 0}, path: /4, gt: 0, as: l1}
+  - expect: {query: {q: object, id: $l1}, path: /kind/kind, equals: line}
+  - expect: {query: {q: object, id: $l1}, path: /rect/x, approx: [380, 1.5]}
+  - expect: {query: {q: object, id: $l1}, path: /rect/y, approx: [560, 1.5]}
+  - expect: {query: {q: object, id: $l1}, path: /rect/w, approx: [110, 1.5]}
+  - expect: {query: {q: object, id: $l1}, path: /rect/h, approx: [0, 0.01]}
+  - expect: {query: {q: object, id: $l1}, path: /flip_h, equals: false}
+  - expect: {query: {q: object, id: $l1}, path: /flip_v, equals: false}
+  # A Line from (56, 350) with Shift to (132, 416), about 41°: it is a 45° line, the longer offset (76 right)
+  # leads and the drop follows it, 76 × 76. 132 is 24 pt from the picture's left edge (156).
+  - click: {label: "Line"}
+  - drag: {from: [56, 350], to: [132, 416], shift: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 6}
+  - expect: {query: {q: page_objects, page: 0}, path: /5, gt: 0, as: l2}
+  - expect: {query: {q: object, id: $l2}, path: /kind/kind, equals: line}
+  - expect: {query: {q: object, id: $l2}, path: /rect/x, approx: [56, 1.5]}
+  - expect: {query: {q: object, id: $l2}, path: /rect/y, approx: [350, 1.5]}
+  - expect: {query: {q: object, id: $l2}, path: /rect/w, approx: [76, 1.5], as: lw}
+  - expect: {query: {q: object, id: $l2}, path: /rect/h, approx: [$lw, 0.001]}
+  - expect: {query: {q: object, id: $l2}, path: /flip_h, equals: false}
+  - expect: {query: {q: object, id: $l2}, path: /flip_v, equals: false}
+
+  # --- 9. round trip: the engine's save / open equality, then Save -> New -> Open through the dialogs keep the
+  # rects of the picture, the text box and the square
+  - expect_roundtrip: {}
+  - click: {label: "Save"}
+  - expect_ui: {label: "Save Publication"}
+  - fill: {label: "File name", text: "proportional.npub"}
+  - click: {label: "Save File"}
+  - expect: {query: {q: session}, path: /dirty, equals: false}
+  - click: {label: "New"}
+  - click: {label: "Create"}
+  - expect: {query: {q: object_count, page: 0}, equals: 0}
+  - click: {label: "Open"}
+  - expect_ui: {label: "Recent: proportional.npub"}
+  - click: {label: "Recent: proportional.npub"}
+  - expect: {query: {q: object_count, page: 0}, equals: 6}
+  - expect: {query: {q: page_objects, page: 0}, equals: [$p, $t, $q, $e, $l1, $l2]}
+  - expect: {query: {q: object, id: $p}, path: /rect/x, equals: 156}
+  - expect: {query: {q: object, id: $p}, path: /rect/y, equals: 36}
+  - expect: {query: {q: object, id: $p}, path: /rect/w, approx: [400, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /rect/h, approx: [293.33, 1.5]}
+  - expect: {query: {q: object, id: $p}, path: /kind/fit, equals: stretch}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, approx: [36, 0.05]}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, approx: [432, 0.05]}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, equals: $tw}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, equals: $th}
+  - expect: {query: {q: object, id: $q}, path: /rect/x, approx: [400, 1.5]}
+  - expect: {query: {q: object, id: $q}, path: /rect/y, approx: [650, 1.5]}
+  - expect: {query: {q: object, id: $q}, path: /rect/w, approx: [$qw, 0.001]}
+  - expect: {query: {q: object, id: $q}, path: /rect/h, approx: [$qw, 0.001]}
+  - expect: {query: {q: object, id: $l1}, path: /rect/h, approx: [0, 0.01]}
+  - expect: {query: {q: object, id: $l2}, path: /rect/h, approx: [$lw, 0.001]}
