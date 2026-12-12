@@ -194,7 +194,9 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
         }
         "drag" => {
             // Page points; `from_ruler`/`to_ruler: top | left` start or end on a ruler, level with the other end.
-            // `shift: true` / `alt: true` hold that key for the whole drag, as on a real keyboard.
+            // `shift: true` / `alt: true` hold that key for the whole drag, as on a real keyboard. `escape: true`
+            // presses Escape at the end of the drag, before the button is released (a cancelled gesture).
+            let escape = args.get("escape").and_then(|v| v.as_bool()).unwrap_or(false);
             let mut mods = egui::Modifiers::NONE;
             if args.get("shift").and_then(|v| v.as_bool()).unwrap_or(false) {
                 mods |= egui::Modifiers::SHIFT;
@@ -202,7 +204,7 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
             if args.get("alt").and_then(|v| v.as_bool()).unwrap_or(false) {
                 mods |= egui::Modifiers::ALT;
             }
-            let held = mods != egui::Modifiers::NONE;
+            let held = mods != egui::Modifiers::NONE || escape;
             let ruler = |h: &Harness<'_, NewpubApp>, which: &str| -> Result<egui::Rect> {
                 let label = match which {
                     "top" => "Horizontal ruler",
@@ -250,6 +252,10 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
             h.run_steps(1);
             for i in 1..=4 {
                 h.hover_at(a + (b - a) * (i as f32 / 4.0));
+                h.run_steps(1);
+            }
+            if escape {
+                h.key_press(egui::Key::Escape);
                 h.run_steps(1);
             }
             if held {

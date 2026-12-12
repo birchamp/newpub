@@ -20,6 +20,7 @@ mod picker;
 mod print;
 mod recent;
 mod recovery;
+mod rotate_ui;
 mod snap_ui;
 pub use recent::config_dir;
 mod shell;
@@ -166,6 +167,9 @@ pub struct NewpubApp {
     snap: snap_ui::SnapState,
     /// A drawing-tool drag: its press corner, snapped once when the drag began, and the lines it snapped to.
     drawing: Option<snap_ui::DrawStart>,
+    /// A rotation-handle drag (rotate_ui.rs): the object, its rotation and the pointer's angle from its centre
+    /// when the drag began; Shift, read every frame, constrains the angle to 15° steps.
+    rotating: Option<rotate_ui::RotateStart>,
     /// The last coalescable edit: key, session revision right after it, time.
     run: Option<(String, u64, Instant)>,
     /// Accumulated nudge of the current run, in points.
@@ -270,6 +274,7 @@ impl NewpubApp {
             marquee: None,
             snap: snap_ui::SnapState::default(),
             drawing: None,
+            rotating: None,
             run: None,
             run_delta: (0.0, 0.0),
             fields: Fields::default(),
@@ -464,9 +469,8 @@ impl NewpubApp {
         v
     }
 
-    /// Screen position of a document point on the current page (used by UI journeys).
-    /// Forgets a live canvas gesture (move, resize, marquee and its snap). Called where the document is
-    /// replaced under the pointer, so a release cannot act on objects that no longer exist.
+    /// Forgets a live canvas gesture (move, resize, rotation, marquee and its snap). Called where the document
+    /// is replaced under the pointer, so a release cannot act on objects that no longer exist.
     pub(crate) fn reset_gesture(&mut self) {
         self.moving = None;
         self.resizing = None;
@@ -475,10 +479,12 @@ impl NewpubApp {
         self.marquee = None;
         self.snap = snap_ui::SnapState::default();
         self.drawing = None;
+        self.rotating = None;
         self.drag_start = None;
         self.drag_now = None;
     }
 
+    /// Screen position of a document point on the current page (used by UI journeys).
     pub fn page_to_screen(&self, x: f64, y: f64) -> Pos2 {
         self.page_origin + Vec2::new(x as f32 * self.zoom, y as f32 * self.zoom)
     }
@@ -662,6 +668,8 @@ impl NewpubApp {
                 Key::ArrowRight => self.nudge(step, 0.0),
                 Key::ArrowUp => self.nudge(0.0, -step),
                 Key::ArrowDown => self.nudge(0.0, step),
+                // A live move, resize or rotation is dropped first; the selection stays (Publisher's Escape).
+                Key::Escape if self.cancel_gesture() => {}
                 Key::Escape if self.freeform_escape() => {}
                 Key::Escape => self.escape(),
                 Key::Enter => self.freeform_enter(),
@@ -833,43 +841,40 @@ impl NewpubApp {
         let (x, y) = self.screen_to_page(pos);
         let Some(id) = self.hit(x, y).filter(|id| !self.selection.contains(id)) else { return };
         let Some(o) = self.session.doc().objects.get(&id) else { return };
-        let rr = ERect::from_min_max(
-            self.page_to_screen(o.rect.x, o.rect.y),
-            self.page_to_screen(o.rect.right(), o.rect.bottom()),
-        );
         let c = theme::palette(painter.ctx()).primary;
-        painter.rect_stroke(rr, 0.0, Stroke::new(1.0, c.gamma_multiply(0.6)), egui::StrokeKind::Outside);
+        let deg = rotate_ui::drawn_rotation(o);
+        self.frame_outline(painter, o.rect, deg, Stroke::new(1.0, c.gamma_multiply(0.6)));
+    }
+
+    /// The frame of `r` turned by `deg`: a closed polyline, since a rotated frame is no longer a screen rect.
+    fn frame_outline(&self, painter: &egui::Painter, r: Rect, deg: f64, stroke: Stroke) {
+        let pts = rotate_ui::rotated_corners(r, deg).map(|(x, y)| self.page_to_screen(x, y)).to_vec();
+        painter.add(egui::Shape::closed_line(pts, stroke));
     }
 
     fn draw_selection(&self, painter: &egui::Painter) {
         let doc = self.session.doc();
         let accent = theme::palette(painter.ctx()).primary;
-        let off = self.moving.unwrap_or(Vec2::ZERO);
-        let preview = self.resize_preview();
         for id in &self.selection {
             if let Some(o) = doc.objects.get(id) {
-                let r = match preview {
-                    Some((rid, r)) if rid == *id => r,
-                    _ => o.rect,
-                };
-                let rr = ERect::from_min_max(self.page_to_screen(r.x, r.y), self.page_to_screen(r.right(), r.bottom()))
-                    .translate(off * self.zoom);
+                // The live frame: the resize's rect or the object's, shifted by the live move, turned as shown.
+                let (r, deg) = self.shown_frame(*id, o);
                 let editing = self.caret.is_some_and(|c| c.frame == *id);
-                painter.rect_stroke(
-                    rr,
-                    0.0,
-                    Stroke::new(
-                        if editing { 1.0 } else { 1.5 },
-                        accent.gamma_multiply(if editing { 0.5 } else { 1.0 }),
-                    ),
-                    egui::StrokeKind::Outside,
+                let stroke = Stroke::new(
+                    if editing { 1.0 } else { 1.5 },
+                    accent.gamma_multiply(if editing { 0.5 } else { 1.0 }),
                 );
+                self.frame_outline(painter, r, deg, stroke);
                 if o.locked || editing {
                     continue;
                 }
-                for c in handle_points(rr) {
+                for c in self.screen_handles(r, deg) {
                     painter.circle_filled(c, 4.5, Color32::WHITE);
                     painter.circle_stroke(c, 4.5, Stroke::new(1.5, accent));
+                }
+                // The rotation handle is only grabbable at rest, so it is not drawn while the object is moved.
+                if self.rotation_handle_target() == Some(*id) && self.moving.is_none() {
+                    self.draw_rotation_handle(painter, r, deg);
                 }
             }
         }
@@ -879,11 +884,13 @@ impl NewpubApp {
     fn hit(&self, x: f64, y: f64) -> Option<Id> {
         let doc = self.session.doc();
         let page = doc.pages.get(self.page)?;
-        page.objects
-            .iter()
-            .rev()
-            .copied()
-            .find(|id| doc.objects.get(id).map(|o| o.rect.contains(x, y)).unwrap_or(false))
+        page.objects.iter().rev().copied().find(|id| {
+            // A rotated object is hit where it is drawn: the point is taken into the object's own frame.
+            doc.objects.get(id).is_some_and(|o| {
+                let (lx, ly) = rotate_ui::local_point(o, x, y);
+                o.rect.contains(lx, ly)
+            })
+        })
     }
 
     /// Resize handle (0 TL, 1 TR, 2 BL, 3 BR, 4 top, 5 bottom, 6 left, 7 right) of a selected object under a
@@ -896,8 +903,7 @@ impl NewpubApp {
                 continue;
             }
             let r = o.rect;
-            let rr = ERect::from_min_max(self.page_to_screen(r.x, r.y), self.page_to_screen(r.right(), r.bottom()));
-            for (i, c) in handle_points(rr).into_iter().enumerate() {
+            for (i, c) in self.screen_handles(r, rotate_ui::drawn_rotation(o)).into_iter().enumerate() {
                 if (c.x - p.x).abs() <= HANDLE_HIT && (c.y - p.y).abs() <= HANDLE_HIT {
                     return Some((*id, i, r));
                 }
@@ -924,28 +930,18 @@ impl NewpubApp {
         let (id, handle, orig) = self.resizing?;
         let (a, b) = (self.drag_start?, self.drag_now?);
         let raw = (b - a) / self.zoom;
+        if let Some(deg) = self.live_resize_rotation() {
+            // A rotated object is resized in its own frame, with the anchor corner fixed on the page; nothing
+            // snaps, since the page's targets are axis-aligned and its edges are not.
+            return Some((id, rotate_ui::rotated_resize(orig, deg, handle, raw, self.proportional)));
+        }
         if self.proportional && snap_ui::aspect_defined(orig, handle) {
             // The leading axis (already the only one `snap.delta` moves) is where the pointer or the snap target
             // is; the other side follows the original proportions from the fixed anchor corner.
             return Some((id, snap_ui::aspect_resize(orig, handle, raw, self.snap.delta)));
         }
         // The snap moves only the dragged edges, which are exactly the ones the pointer offset moves.
-        let d = raw + self.snap.delta;
-        let (dx, dy) = (d.x as f64, d.y as f64);
-        let (mut x0, mut y0, mut x1, mut y1) = (orig.x, orig.y, orig.right(), orig.bottom());
-        match handle {
-            0 => (x0, y0) = (x0 + dx, y0 + dy),
-            1 => (x1, y0) = (x1 + dx, y0 + dy),
-            2 => (x0, y1) = (x0 + dx, y1 + dy),
-            3 => (x1, y1) = (x1 + dx, y1 + dy),
-            4 => y0 += dy,
-            5 => y1 += dy,
-            6 => x0 += dx,
-            _ => x1 += dx,
-        }
-        let (l, r) = (x0.min(x1), x0.max(x1));
-        let (t, b) = (y0.min(y1), y0.max(y1));
-        Some((id, Rect::new(l, t, (r - l).max(1.0), (b - t).max(1.0))))
+        Some((id, snap_ui::free_resize(orig, handle, raw + self.snap.delta)))
     }
 
     fn handle_canvas_input(&mut self, resp: &egui::Response) {
@@ -979,7 +975,7 @@ impl NewpubApp {
         // Inside the text frame being edited, the mouse places the caret and selects text.
         let press = resp.ctx.input(|i| i.pointer.press_origin());
         if self.tool == Tool::Select
-            && press.is_none_or(|p| self.handle_at(p).is_none())
+            && press.is_none_or(|p| self.handle_at(p).is_none() && self.rotation_handle_at(p).is_none())
             && self.text_pointer(resp, press)
         {
             return;
@@ -1034,7 +1030,11 @@ impl NewpubApp {
             if self.tool == Tool::Select
                 && let Some(p) = self.drag_start
             {
-                if let Some(h) = self.handle_at(p) {
+                // The rotation handle sits outside the frame, so it comes before the resize handles and the body.
+                let rotating = self.start_rotation(p, shift);
+                if rotating {
+                    // `rotating` holds the gesture; the pointer's angle is read every frame below.
+                } else if let Some(h) = self.handle_at(p) {
                     self.resizing = Some(h);
                     self.resize_default = self.corner_default_proportional(h.0);
                 } else {
@@ -1081,6 +1081,19 @@ impl NewpubApp {
             (None, Some(_)) => shift,
             _ => false,
         };
+        // Shift while turning constrains the angle to 15° steps, read every frame too.
+        if let Some(r) = self.rotating.as_mut() {
+            r.steps = shift;
+        }
+        if self.tool == Tool::Select {
+            if self.rotating.is_some() {
+                resp.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if self.drag_start.is_none()
+                && resp.hover_pos().is_some_and(|p| self.rotation_handle_at(p).is_some())
+            {
+                resp.ctx.set_cursor_icon(egui::CursorIcon::Grab);
+            }
+        }
         if resp.dragged() {
             self.drag_now = resp.interact_pointer_pos();
             if let (Some(m), Some(a), Some(b)) = (self.moving.as_mut(), self.drag_start, self.drag_now) {
@@ -1106,7 +1119,9 @@ impl NewpubApp {
             if self.moving.is_some() || self.resizing.is_some() || self.drawing.is_some() {
                 self.update_snap(alt);
             }
-            if let Some((id, r)) = self.resize_preview() {
+            if self.rotating.is_some() {
+                self.finish_rotation();
+            } else if let Some((id, r)) = self.resize_preview() {
                 self.resizing = None;
                 if let Some(o) = self.session.doc().objects.get(&id)
                     && o.rect != r
@@ -1303,21 +1318,6 @@ impl NewpubApp {
             self.tool = Tool::Select;
         }
     }
-}
-
-/// Screen positions of the eight resize handles of `r`, in handle-index order (see `handle_at`).
-fn handle_points(r: ERect) -> [Pos2; 8] {
-    let (cx, cy) = (r.center().x, r.center().y);
-    [
-        r.left_top(),
-        r.right_top(),
-        r.left_bottom(),
-        r.right_bottom(),
-        Pos2::new(cx, r.top()),
-        Pos2::new(cx, r.bottom()),
-        Pos2::new(r.left(), cy),
-        Pos2::new(r.right(), cy),
-    ]
 }
 
 /// A dashed rectangle outline.

@@ -317,9 +317,16 @@ impl NewpubApp {
                     ui.label(
                         egui::RichText::new(ic::ARROWS_OUT_CARDINAL).font(theme::icon_font(14.0)).color(p.text_muted),
                     );
-                    // The live constraint, so a corner that does not follow the pointer exactly explains
-                    // itself. Leftmost in this group, so its coming and going moves nothing else.
-                    if self.constrained() {
+                    // The live angle while the object is turned, or the live constraint, so a corner that does
+                    // not follow the pointer exactly explains itself. Leftmost in this group, so its coming and
+                    // going moves nothing else.
+                    if let Some(deg) = self.live_rotation() {
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(format!("{}°", crate::fmt_num(deg))).color(p.text_muted).size(12.0),
+                        )
+                        .on_hover_text(crate::rotate_ui::ROTATE_HOVER);
+                    } else if self.constrained() {
                         let line = self.drawing.is_some() && self.tool == Tool::Line;
                         ui.add_space(8.0);
                         ui.label(

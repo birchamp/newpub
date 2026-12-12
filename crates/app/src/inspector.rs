@@ -43,7 +43,12 @@ fn row<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, egui::
 /// A single-line text field row. Returns the text when the user edited it this frame; while not focused it
 /// shows `model`.
 fn field(ui: &mut egui::Ui, text: &mut String, label: &str, model: &str) -> Option<String> {
-    field_opt(ui, text, label, Some(model))
+    field_impl(ui, text, label, Some(model), None)
+}
+
+/// `field` with a hover text on the box.
+fn field_hover(ui: &mut egui::Ui, text: &mut String, label: &str, model: &str, hover: &str) -> Option<String> {
+    field_impl(ui, text, label, Some(model), Some(hover))
 }
 
 /// The hint a blank field shows for a value that differs across the selection.
@@ -52,9 +57,22 @@ const MIXED_HINT: &str = "Mixed";
 /// `field` whose model may be mixed: the field is then blank with the hint "Mixed", and any typing still
 /// reports an edit.
 fn field_opt(ui: &mut egui::Ui, text: &mut String, label: &str, model: Option<&str>) -> Option<String> {
+    field_impl(ui, text, label, model, None)
+}
+
+fn field_impl(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    label: &str,
+    model: Option<&str>,
+    hover: Option<&str>,
+) -> Option<String> {
     row(ui, label, |ui, id| {
         let hint = if model.is_none() { MIXED_HINT } else { "" };
-        let r = ui.add(egui::TextEdit::singleline(text).desired_width(INPUT_W).hint_text(hint)).labelled_by(id);
+        let mut r = ui.add(egui::TextEdit::singleline(text).desired_width(INPUT_W).hint_text(hint)).labelled_by(id);
+        if let Some(h) = hover {
+            r = r.on_hover_text(h);
+        }
         if r.changed() {
             Some(text.clone())
         } else {
@@ -293,6 +311,7 @@ impl NewpubApp {
                 "Hold Shift while drawing to make a square, a circle, or a horizontal, vertical or 45° line.",
                 "Arrow keys nudge the selection; hold Shift for bigger steps.",
                 "Drag a corner handle to resize. A picture keeps its proportions; hold Shift to keep any object's proportions (or to free a picture's). Edge handles change one side.",
+                "Drag the green handle above a selected object to turn it; hold Shift for 15° steps. The Format panel's Rotation field takes an exact angle.",
                 "A red + on a text box means more text than fits: click it to continue the story in another box, or right-click it for other ways.",
                 "Select a text box to format all of its text at once. A blank value or an unpressed button means the text is mixed; the button turns its style on for all of it.",
             ] {
@@ -904,8 +923,13 @@ impl NewpubApp {
         }
         let [x, y, w, h] = bufs;
         (self.fields.x, self.fields.y, self.fields.w, self.fields.h) = (x, y, w, h);
-        let rot =
-            field(ui, buf(&mut self.fields.more, "rotation"), "Rotation", &format!("{}\u{b0}", fmt_num(rotation)));
+        let rot = field_hover(
+            ui,
+            buf(&mut self.fields.more, "rotation"),
+            "Rotation",
+            &format!("{}\u{b0}", fmt_num(rotation)),
+            "Clockwise degrees. On the page, drag the green handle above the object to turn it by eye; hold Shift for 15° steps.",
+        );
         if edited && new_rect != rect {
             let patch = ObjectPatch { rect: Some(new_rect), ..Default::default() };
             self.act_run(format!("geometry:{id}"), Command::SetObject { id, patch });
