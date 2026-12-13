@@ -125,6 +125,10 @@ impl NewpubApp {
             }
             self.snap = SnapState { delta: d, lines };
         } else if let (Some((id, handle, orig)), Some(a), Some(b)) = (self.resizing, self.drag_start, self.drag_now) {
+            // A rotated object's edges are not axis-aligned, so none of the page's targets apply to them.
+            if self.live_resize_rotation().is_some() {
+                return;
+            }
             // Only the dragged edges snap: ask about a point at the dragged corner (or edge) and keep the axis
             // that the handle moves. The edge comes from the original rect plus the raw pointer offset, so a
             // handle dragged past the opposite edge still snaps the edge under the pointer.
@@ -313,6 +317,27 @@ pub(crate) fn aspect_resize(orig: Rect, handle: usize, d: Vec2, snap_delta: Vec2
     let (w, h) = (scale * orig.w, scale * orig.h);
     let (x1, y1) = (ax + gx * w, ay + gy * h);
     Rect::new(ax.min(x1), ay.min(y1), w, h)
+}
+
+/// A free resize of `orig` by `handle`: the dragged corner or edge moves by `d` (page points, snap included),
+/// the opposite side stays, and each side stays at least 1 pt (a corner dragged past the opposite edge turns the
+/// rect inside out and it is normalised).
+pub(crate) fn free_resize(orig: Rect, handle: usize, d: Vec2) -> Rect {
+    let (dx, dy) = (f64::from(d.x), f64::from(d.y));
+    let (mut x0, mut y0, mut x1, mut y1) = (orig.x, orig.y, orig.right(), orig.bottom());
+    match handle {
+        0 => (x0, y0) = (x0 + dx, y0 + dy),
+        1 => (x1, y0) = (x1 + dx, y0 + dy),
+        2 => (x0, y1) = (x0 + dx, y1 + dy),
+        3 => (x1, y1) = (x1 + dx, y1 + dy),
+        4 => y0 += dy,
+        5 => y1 += dy,
+        6 => x0 += dx,
+        _ => x1 += dx,
+    }
+    let (l, r) = (x0.min(x1), x0.max(x1));
+    let (t, b) = (y0.min(y1), y0.max(y1));
+    Rect::new(l, t, (r - l).max(1.0), (b - t).max(1.0))
 }
 
 /// The direction a Shift-constrained line drag takes: the nearest of the eight 45° steps from the raw offset.

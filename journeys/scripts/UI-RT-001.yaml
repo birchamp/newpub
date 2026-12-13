@@ -1,0 +1,221 @@
+id: UI-RT-001
+title: Rotation on the canvas — a single selected object shows a green handle above its top edge, dragging it turns the object about its centre by the pointer's angle, Shift holds 15° steps, each drag is one undo step and a drag along the same ray sends nothing, Escape cancels the drag and keeps the selection, the outline and the eight handles follow the rotation, clicks hit the rotated body and not the old axis-aligned rect, a corner resize of a rotated object works in its own frame with the anchor corner fixed, the Rotation field still turns it, and the angle survives save / open
+covers: [UI-34]
+ui: true
+steps:
+  # --- Letter page 612 × 792, 36 pt margins: snap targets at x 0, 36, 306, 576, 612 and y 0, 36, 396, 756, 792.
+  # The rotation convention is clockwise degrees in y-down page coordinates, and the pointer's angle from the
+  # object's centre is atan2(dy, dx) in that frame: straight up is -90°, right is 0°. The handle sits 18 screen px
+  # beyond the frame's top-centre; the harness zoom is about 0.71, so that is about 25 pt and the handle is never
+  # hard-coded here: each section reads it from the view query and binds it. A `view` query can only ever see
+  # `rotating: null`, since a journey's drag is atomic.
+  - expect: {query: {q: object_count, page: 0}, equals: 0}
+  - expect: {query: {q: view}, path: /tool, equals: Select}
+  - expect: {query: {q: view}, path: /zoom, gt: 0.6}
+  - expect: {query: {q: view}, path: /zoom, lt: 1.0}
+  # nothing selected: no handle and no handles
+  - expect: {query: {q: view}, path: /rotating, is_null: true}
+  - expect: {query: {q: view}, path: /handles, is_null: true}
+  - expect: {query: {q: view}, path: /rotation_handle, is_null: true}
+
+  # --- 1. a rectangle R drawn from (72, 72) to (216, 144): every edge is 36 pt or more from any snap target, so
+  # the drag lands within pointer precision; the Format panel then makes its geometry exact: 1in, 1in, 2in × 1in
+  # = (72, 72, 144, 72), centre (144, 108), rotation 0. Drawing leaves R selected with the Select tool, so the
+  # rotation handle appears: at zoom z its page position is (144, 72 - 18 / z), between (144, 46) and (144, 54)
+  # for the zooms the harness can have; handle 3 (bottom-right) is the unrotated corner (216, 144).
+  - click: {label: "Rectangle"}
+  - expect: {query: {q: view}, path: /tool, equals: Rectangle}
+  - expect: {query: {q: view}, path: /rotation_handle, is_null: true}
+  - drag: {from: [72, 72], to: [216, 144]}
+  - expect: {query: {q: object_count, page: 0}, equals: 1}
+  - expect: {query: {q: page_objects, page: 0}, path: /0, gt: 0, as: r}
+  - expect: {query: {q: object, id: $r}, path: /kind/kind, equals: rect}
+  - expect: {query: {q: object, id: $r}, path: /rect/x, approx: [72, 1.5]}
+  - expect: {query: {q: object, id: $r}, path: /rect/y, approx: [72, 1.5]}
+  - expect: {query: {q: object, id: $r}, path: /rect/w, approx: [144, 1.5]}
+  - expect: {query: {q: object, id: $r}, path: /rect/h, approx: [72, 1.5]}
+  - expect: {query: {q: view}, path: /tool, equals: Select}
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - fill: {label: "X position", text: "1in"}
+  - fill: {label: "Y position", text: "1in"}
+  - fill: {label: "Width", text: "2in"}
+  - fill: {label: "Height", text: "1in"}
+  - expect: {query: {q: object, id: $r}, path: /rect, equals: {x: 72, y: 72, w: 144, h: 72}}
+  - expect: {query: {q: object, id: $r}, path: /rotation, equals: 0}
+  - expect: {query: {q: history}, path: /undo, gt: 0, as: u0}
+  - expect: {query: {q: view}, path: /rotating, is_null: true}
+  - expect: {query: {q: view}, path: /handles, len: 8}
+  - expect: {query: {q: view}, path: /handles/0, equals: [72, 72]}
+  - expect: {query: {q: view}, path: /handles/3, equals: [216, 144]}
+  - expect: {query: {q: view}, path: /handles/4, equals: [144, 72]}
+  - expect: {query: {q: view}, path: /rotation_handle/0, approx: [144, 0.01]}
+  - expect: {query: {q: view}, path: /rotation_handle/1, gt: 0}
+  - expect: {query: {q: view}, path: /rotation_handle/1, lt: 72}
+  - expect: {query: {q: view}, path: /rotation_handle, len: 2, as: rh}
+  # a drawing tool hides the handle (the selection stays); the Select tool brings it back where it was
+  - click: {label: "Rectangle"}
+  - expect: {query: {q: view}, path: /tool, equals: Rectangle}
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - expect: {query: {q: view}, path: /rotation_handle, is_null: true}
+  - expect: {query: {q: view}, path: /handles, is_null: true}
+  - click: {label: "Select"}
+  - expect: {query: {q: view}, path: /tool, equals: Select}
+  - expect: {query: {q: view}, path: /rotation_handle, equals: $rh}
+
+  # --- 2. the handle, at -90° from the centre (144, 108), dragged to (174, 56.04): dx 30, dy -51.96, so the
+  # pointer is at atan2(-51.96, 30) = -60.0° and R turns by -60 - (-90) = 30°. The rect does not change. One
+  # undo step; Cmd+Z puts the rotation back to 0, Cmd+Shift+Z to 30.
+  # The handle then sits on the -60° ray from the centre, 36 + 18 / z pt out: x = 144 + (36 + 18 / z) / 2 is
+  # between 171 and 177 and y = 108 - 0.866 (36 + 18 / z) between 50.8 and 61.2 for z in 0.6..1.
+  - drag: {from: $rh, to: [174, 56.04]}
+  - expect: {query: {q: object, id: $r}, path: /rotation, approx: [30, 0.5], as: rot2}
+  - expect: {query: {q: object, id: $r}, path: /rect, equals: {x: 72, y: 72, w: 144, h: 72}}
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - expect: {query: {q: view}, path: /rotating, is_null: true}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+1}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: object, id: $r}, path: /rotation, equals: 0}
+  - expect: {query: {q: history}, path: /undo, equals: $u0}
+  - expect: {query: {q: view}, path: /rotation_handle, equals: $rh}
+  - key: {key: "Z", command: true, shift: true}
+  - expect: {query: {q: object, id: $r}, path: /rotation, equals: $rot2}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+1}
+  - expect: {query: {q: view}, path: /rotation_handle/0, gt: 170}
+  - expect: {query: {q: view}, path: /rotation_handle/0, lt: 178}
+  - expect: {query: {q: view}, path: /rotation_handle/1, gt: 50}
+  - expect: {query: {q: view}, path: /rotation_handle/1, lt: 62}
+  - expect: {query: {q: view}, path: /rotation_handle, len: 2, as: rh2}
+
+  # --- 3. a drag along the handle's own ray turns nothing: from the handle (on the -60° ray) out to radius 100
+  # on the same ray, (144 + 100 cos -60°, 108 + 100 sin -60°) = (194, 21.4), 27 screen px away so the drag is a
+  # real one. The angle change is 0, below the 0.05° threshold: nothing is sent, the undo count does not move.
+  - drag: {from: $rh2, to: [194, 21.4]}
+  - expect: {query: {q: object, id: $r}, path: /rotation, equals: $rot2}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+1}
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - expect: {query: {q: view}, path: /rotation_handle, equals: $rh2}
+
+  # --- 4. Shift holds 15° steps: the handle dragged to (191.28, 71.06): dx 47.28, dy -36.94, the pointer at
+  # atan2(-36.94, 47.28) = -38.0°, a raw rotation of 30 + (-38 - (-60)) = 52°, rounded to 45° exactly. Second
+  # undo step. The handle is now on the -45° ray: x = 144 + 0.7071 (36 + 18 / z) between 182 and 190.7,
+  # y = 108 - the same, between 61.3 and 69.8.
+  - drag: {from: $rh2, to: [191.28, 71.06], shift: true}
+  - expect: {query: {q: object, id: $r}, path: /rotation, approx: [45, 0.000001]}
+  - expect: {query: {q: object, id: $r}, path: /rect, equals: {x: 72, y: 72, w: 144, h: 72}}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+2}
+  - expect: {query: {q: view}, path: /rotation_handle/0, gt: 180}
+  - expect: {query: {q: view}, path: /rotation_handle/0, lt: 192}
+  - expect: {query: {q: view}, path: /rotation_handle/1, gt: 60}
+  - expect: {query: {q: view}, path: /rotation_handle/1, lt: 71}
+  - expect: {query: {q: view}, path: /rotation_handle, len: 2, as: rh3}
+
+  # --- 5. Escape during the drag cancels it: the handle dragged to (210, 90), the pointer at atan2(-18, 66)
+  # = -15.3° (a rotation of 74.7° had the drag finished), then Escape, then the release. The rotation stays 45,
+  # the selection stays, no undo step.
+  - drag: {from: $rh3, to: [210, 90], escape: true}
+  - expect: {query: {q: object, id: $r}, path: /rotation, approx: [45, 0.000001]}
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - expect: {query: {q: view}, path: /rotating, is_null: true}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+2}
+  - expect: {query: {q: view}, path: /rotation_handle, equals: $rh3}
+
+  # --- 6. hit testing at 45°: a page point is taken into R's frame as centre + R(-45°)(p - centre), i.e.
+  # x' = 144 + 0.7071 ((x - 144) + (y - 108)), y' = 108 + 0.7071 ((y - 108) - (x - 144)), and hit when
+  # 72 <= x' <= 216 and 72 <= y' <= 144.
+  # (200, 76) is inside the unrotated rect but maps to (160.97, 45.77), above the body: the click selects
+  # nothing (it is 17 pt from the nearest handle, well outside the 8 px hit box). (176, 164) is below the
+  # unrotated rect but maps to (206.23, 124.97), inside the body: the click selects R again.
+  - click_at: [200, 76]
+  - expect: {query: {q: view}, path: /selection, equals: []}
+  - expect: {query: {q: view}, path: /rotation_handle, is_null: true}
+  - expect: {query: {q: view}, path: /handles, is_null: true}
+  - click_at: [176, 164]
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - expect: {query: {q: object, id: $r}, path: /rotation, approx: [45, 0.000001]}
+  - expect: {query: {q: view}, path: /rotation_handle, equals: $rh3}
+
+  # --- 7. the handles follow the rotation: corner (x, y) turns to centre + R(45°)(x - 144, y - 108), so the
+  # top-left (72, 72) is at (144 - 25.46, 108 - 76.37) = (118.54, 31.63) and the bottom-right (216, 144) at
+  # (169.46, 184.37). A resize by the bottom-right handle works in R's frame: the pointer offset is turned by
+  # -45° into the frame, so a local offset of (+36, +18) is the page offset R(45°)(36, 18) = (12.73, 38.18),
+  # the drag ends at (182.19, 222.55). Locally R becomes (72, 72, 180, 90) with the top-left anchor fixed, so
+  # the new centre is the old one plus R(45°)(18, 9) = (6.36, 19.09): (150.36, 127.09), and the stored rect is
+  # (60.36, 82.09, 180, 90). Nothing snaps. Third undo step; the top-left handle has not moved.
+  - expect: {query: {q: view}, path: /handles/0/0, approx: [118.54, 0.01], as: ax}
+  - expect: {query: {q: view}, path: /handles/0/1, approx: [31.63, 0.01], as: ay}
+  - expect: {query: {q: view}, path: /handles/3/0, approx: [169.46, 0.01]}
+  - expect: {query: {q: view}, path: /handles/3/1, approx: [184.37, 0.01]}
+  - expect: {query: {q: view}, path: /handles/3, len: 2, as: br}
+  - drag: {from: $br, to: [182.19, 222.55]}
+  - expect: {query: {q: object, id: $r}, path: /rect/x, approx: [60.36, 1.5], as: x7}
+  - expect: {query: {q: object, id: $r}, path: /rect/y, approx: [82.09, 1.5], as: y7}
+  - expect: {query: {q: object, id: $r}, path: /rect/w, approx: [180, 1.5], as: w7}
+  - expect: {query: {q: object, id: $r}, path: /rect/h, approx: [90, 1.5], as: h7}
+  - expect: {query: {q: object, id: $r}, path: /rotation, approx: [45, 0.000001]}
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+3}
+  - expect: {query: {q: view}, path: /handles/0/0, approx: [$ax, 1.5]}
+  - expect: {query: {q: view}, path: /handles/0/1, approx: [$ay, 1.5]}
+  - expect: {query: {q: view}, path: /handles/3/0, approx: [182.19, 1.5]}
+  - expect: {query: {q: view}, path: /handles/3/1, approx: [222.55, 1.5]}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: object, id: $r}, path: /rect, equals: {x: 72, y: 72, w: 144, h: 72}}
+  - expect: {query: {q: object, id: $r}, path: /rotation, approx: [45, 0.000001]}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+2}
+  - expect: {query: {q: view}, path: /handles/3/0, approx: [169.46, 0.01]}
+  - key: {key: "Z", command: true, shift: true}
+  - expect: {query: {q: object, id: $r}, path: /rect/x, approx: [$x7, 0.001]}
+  - expect: {query: {q: object, id: $r}, path: /rect/y, approx: [$y7, 0.001]}
+  - expect: {query: {q: object, id: $r}, path: /rect/w, approx: [$w7, 0.001]}
+  - expect: {query: {q: object, id: $r}, path: /rect/h, approx: [$h7, 0.001]}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+3}
+
+  # --- 8. the Format panel's Rotation field still turns R: 60 moves the handle from the -45° ray to the -30°
+  # ray from the centre (150.36, 127.09), so its y grows (from about 77 to about 92 at zoom 0.71). A click on
+  # R's centre takes the keyboard focus out of the field; Cmd+Z then puts 45 back.
+  - expect: {query: {q: view}, path: /rotation_handle, len: 2, as: rh4}
+  - expect: {query: {q: view}, path: /rotation_handle/1, gt: 0, as: rh4y}
+  - fill: {label: "Rotation", text: "60"}
+  - expect: {query: {q: object, id: $r}, path: /rotation, equals: 60}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+4}
+  - expect: {query: {q: view}, path: /rotation_handle, not_equals: $rh4}
+  - expect: {query: {q: view}, path: /rotation_handle/1, gt: $rh4y}
+  - expect: {query: {q: view}, path: /rotation_handle/0, gt: 200}
+  - click_at: [150.36, 127.09]
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: object, id: $r}, path: /rotation, approx: [45, 0.000001]}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+3}
+  - expect: {query: {q: view}, path: /rotation_handle, equals: $rh4}
+
+  # --- 9. round trip: the engine's save / open equality, then Save -> New -> Open through the dialogs keep the
+  # rotation and the resized rect; once R is selected again its handles are where they were.
+  - expect_roundtrip: {}
+  - click: {label: "Save"}
+  - expect_ui: {label: "Save Publication"}
+  - fill: {label: "File name", text: "rotated.npub"}
+  - click: {label: "Save File"}
+  - expect: {query: {q: session}, path: /dirty, equals: false}
+  - click: {label: "New"}
+  - click: {label: "Create"}
+  - expect: {query: {q: object_count, page: 0}, equals: 0}
+  - click: {label: "Open"}
+  - expect_ui: {label: "Recent: rotated.npub"}
+  - click: {label: "Recent: rotated.npub"}
+  - expect: {query: {q: object_count, page: 0}, equals: 1}
+  - expect: {query: {q: page_objects, page: 0}, equals: [$r]}
+  - expect: {query: {q: object, id: $r}, path: /rotation, approx: [45, 0.000001]}
+  - expect: {query: {q: object, id: $r}, path: /rect/x, approx: [$x7, 0.001]}
+  - expect: {query: {q: object, id: $r}, path: /rect/y, approx: [$y7, 0.001]}
+  - expect: {query: {q: object, id: $r}, path: /rect/w, approx: [$w7, 0.001]}
+  - expect: {query: {q: object, id: $r}, path: /rect/h, approx: [$h7, 0.001]}
+  - click_at: [150.36, 127.09]
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - expect: {query: {q: view}, path: /handles/0/0, approx: [$ax, 1.5]}
+  - expect: {query: {q: view}, path: /handles/0/1, approx: [$ay, 1.5]}
+  # the handle is on the -45° ray from (150.36, 127.09), 45 + 18 / z pt out: x between 194.9 and 203.4 and
+  # y between 74.1 and 82.5 for z in 0.6..1 (the zoom after Open need not be the one before it)
+  - expect: {query: {q: view}, path: /rotation_handle/0, gt: 190}
+  - expect: {query: {q: view}, path: /rotation_handle/0, lt: 206}
+  - expect: {query: {q: view}, path: /rotation_handle/1, gt: 72}
+  - expect: {query: {q: view}, path: /rotation_handle/1, lt: 85}
