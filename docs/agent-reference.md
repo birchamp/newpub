@@ -687,7 +687,7 @@ Insert a picture file. Without a size it is placed at its natural size (96 dpi),
 - `y`: `Option<Length>` *(optional)*
 - `width`: `Option<Length>` *(optional)*
 - `height`: `Option<Length>` *(optional)*
-- `into`: `Option<Id>` *(optional)* — Fill an existing picture frame (placeholder) instead of creating one.
+- `into`: `Option<Id>` *(optional)* — Fill an existing picture frame (placeholder) instead of creating one: the frame keeps its size and place, the picture fills it, and a decorative mark on the frame is cleared.
 - `link`: `bool` *(optional)* — Store a link to the file instead of embedding it.
 
 ### `import_text`

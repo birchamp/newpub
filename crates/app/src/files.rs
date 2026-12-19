@@ -489,28 +489,26 @@ impl NewpubApp {
                 });
             }
             Dialog::Export(st) => close = self.export_dialog(ctx, st),
-            Dialog::InsertPicture { path } => {
+            Dialog::InsertPicture { path, into } => {
+                // The target frame may no longer take a picture (deleted, locked, hidden or on another page since
+                // the dialog opened): then a new frame is placed, as the hint says.
+                let into = into.filter(|id| self.takes_picture(*id));
                 dialog_window("Insert Picture").show(ctx, |ui| {
                     widgets::section(ui, ic::IMAGE, "Picture", |ui| {
                         path_field(ui, "Picture file", path, Browse::Picture);
                         widgets::hint(ui, "PNG, JPEG, GIF, BMP, WebP or SVG.");
+                        widgets::hint(
+                            ui,
+                            if into.is_some() {
+                                "Goes into the selected picture frame, which keeps its size and place."
+                            } else {
+                                "Placed on the page as a new picture frame."
+                            },
+                        );
                     });
                     let (ok, cancel) = confirm_row(ui, "Place Picture");
-                    if ok {
-                        let a = SessionAction::InsertPicture {
-                            path: path.clone(),
-                            page: Some(self.page),
-                            x: None,
-                            y: None,
-                            width: None,
-                            height: None,
-                            into: None,
-                            link: false,
-                        };
-                        if let Some(o) = self.act(a) {
-                            self.selection = o.created.first().copied().into_iter().collect();
-                            close = true;
-                        }
+                    if ok && self.place_picture(path.clone(), into, None) {
+                        close = true;
                     }
                     close |= cancel;
                 });

@@ -172,8 +172,16 @@ impl NewpubApp {
                     self.tool = tool;
                 }
             }
-            if ribbon_button(ui, ic::IMAGE, "Picture", false, true).clicked() {
-                self.dialog = Dialog::InsertPicture { path: String::new() };
+            let target = self.picture_target();
+            if ribbon_button(ui, ic::IMAGE, "Picture", false, true)
+                .on_hover_text(if target.is_some() {
+                    "Put a picture into the selected empty picture frame"
+                } else {
+                    "Place a picture on the page (select an empty picture frame first to fill it instead)"
+                })
+                .clicked()
+            {
+                self.open_picture_dialog(target);
             }
         });
         group(ui, "Text", |ui| {

@@ -313,6 +313,7 @@ impl NewpubApp {
                 "Drag a corner handle to resize. A picture keeps its proportions; hold Shift to keep any object's proportions (or to free a picture's). Edge handles change one side.",
                 "Drag the green handle above a selected object to turn it; hold Shift for 15° steps. The Format panel's Rotation field takes an exact angle.",
                 "A red + on a text box means more text than fits: click it to continue the story in another box, or right-click it for other ways.",
+                "To put a photo into a template's empty picture frame, select the frame and choose Picture (or double-click the frame, or drop a file on it). The frame keeps its size and place.",
                 "Select a text box to format all of its text at once. A blank value or an unpressed button means the text is mixed; the button turns its style on for all of it.",
             ] {
                 widgets::hint(ui, tip);
@@ -843,6 +844,23 @@ impl NewpubApp {
         let ObjectKind::Image(img) = &obj.kind else { return };
         let id = obj.id;
         let p = widgets::pal(ui);
+        // The frame, not a new one, takes the picture (UI-35), so a template's placeholder is filled where it is.
+        let (label, hover) = if img.asset.is_some() {
+            ("Change Picture", crate::picture_ui::CHANGE_HOVER)
+        } else {
+            ("Choose Picture", crate::picture_ui::CHOOSE_HOVER)
+        };
+        if self.takes_picture(id) {
+            if widgets::secondary_button(ui, label).on_hover_text(hover).clicked() {
+                self.open_picture_dialog(Some(id));
+            }
+            if img.asset.is_none() {
+                widgets::hint(
+                    ui,
+                    "An empty picture frame. Insert › Picture, a double-click or a dropped file fills it.",
+                );
+            }
+        }
         let l = ui.label(RichText::new("Alt text").size(12.0).color(p.text_muted));
         let model = obj.alt_text.clone().unwrap_or_default();
         let text = buf(&mut self.fields.more, "alt");

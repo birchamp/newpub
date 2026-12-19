@@ -87,7 +87,8 @@ pub enum SessionAction {
         width: Option<Length>,
         #[serde(default)]
         height: Option<Length>,
-        /// Fill an existing picture frame (placeholder) instead of creating one.
+        /// Fill an existing picture frame (placeholder) instead of creating one: the frame keeps its size and
+        /// place, the picture fills it, and a decorative mark on the frame is cleared.
         #[serde(default)]
         into: Option<Id>,
         /// Store a link to the file instead of embedding it.

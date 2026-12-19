@@ -1,0 +1,224 @@
+id: UI-PL-001
+title: Pictures into picture frames — a template's empty picture frame is filled by Insert › Picture, by the Picture card's "Choose Picture", by a double-click and by a dropped file, keeping its id, size and place; the decorative mark goes in the same undo step; "Change Picture" swaps the picture in a full frame while Insert › Picture places a new frame beside it; Escape cancels the dialog; a drop elsewhere still makes a new frame; the filled frame survives save / open
+covers: [UI-35]
+ui: true
+startup_template_picker: true
+steps:
+  # --- The Flyer template (crates/engine/src/templates/builtin.rs, `fn flyer`): a Letter page 612 × 792, 36 pt
+  # margins, with four text boxes and one empty picture frame on page 0, in that order: title (y 64..204),
+  # subtitle (y 210..250), the picture frame at (36, 268, 540, 250) (centre (306, 393)), body (y 534..654) and
+  # contact (y 664..730). The navy bars at y 36 and 744 are on the master, so they are not page objects and the
+  # canvas does not hit them. The builder marks the empty frame decorative, so the accessibility check passes
+  # until a picture is placed; filling it clears the mark.
+  - expect_ui: {label: "Choose a template"}
+  - expect_ui: {label: "Flyer"}
+  - click: {label: "Flyer"}
+  - click: {label: "Create"}
+  - expect_ui: {label: "Choose a template", exists: false}
+  - expect: {query: {q: page_count}, equals: 1}
+  - expect: {query: {q: object_count, page: 0}, equals: 5}
+  - expect: {query: {q: history}, path: /undo, gt: -1, as: u0}
+  - expect: {query: {q: view}, path: /tool, equals: Select}
+  - expect: {query: {q: view}, path: /selection, equals: []}
+  - expect: {query: {q: view}, path: /picture_target, is_null: true}
+  - expect: {query: {q: view}, path: /picture_dialog, is_null: true}
+
+  # --- 1. the placeholder: the third page object, an unlocked, decorative image frame with no asset, at the
+  # template's rect. A click on its centre selects it, and it is then the frame Insert › Picture would fill.
+  - expect: {query: {q: page_objects, page: 0}, path: /2, gt: 0, as: ph}
+  - expect: {query: {q: object, id: $ph}, path: /kind/type, equals: image}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, is_null: true}
+  - expect: {query: {q: object, id: $ph}, path: /decorative, equals: true}
+  - expect: {query: {q: object, id: $ph}, path: /locked, equals: false}
+  - expect: {query: {q: object, id: $ph}, path: /rect, equals: {x: 36, y: 268, w: 540, h: 250}}
+  - expect: {query: {q: page_object_kinds, page: 0}, equals: [text, text, image, text, text]}
+  - click_at: [306, 393]
+  - expect: {query: {q: view}, path: /selection, equals: [$ph]}
+  - expect: {query: {q: view}, path: /picture_target, equals: $ph}
+  - expect: {query: {q: view}, path: /picture_dialog, is_null: true}
+  # the Picture card offers "Choose Picture" for an empty frame, and the hint that names the three other ways
+  - expect_ui: {label: "Choose Picture"}
+  - expect_ui: {label: "Change Picture", exists: false}
+  - expect_ui: {label: "An empty picture frame. Insert › Picture, a double-click or a dropped file fills it."}
+
+  # --- 2. Insert › Picture fills the selected empty frame: the dialog is aimed at it, and placing photo.png
+  # sets the asset, fit "fill" (the engine's rule for a frame), clears the decorative mark and leaves the id,
+  # the rect and the object count alone. The frame stays selected; it holds a picture now, so it is no longer a
+  # target for the ribbon; the status line says where the picture went.
+  - click: {label: "Picture"}
+  - expect_ui: {label: "Insert Picture"}
+  - expect: {query: {q: view}, path: /picture_dialog/into, equals: $ph}
+  - expect_ui: {label: "Goes into the selected picture frame, which keeps its size and place."}
+  - fill: {label: "Picture file", text: "fixtures/photo.png"}
+  - click: {label: "Place Picture"}
+  - expect_ui: {label: "Insert Picture", exists: false}
+  - expect: {query: {q: view}, path: /picture_dialog, is_null: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 5}
+  - expect: {query: {q: page_objects, page: 0}, path: /2, equals: $ph}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, gt: 0, as: asset1}
+  - expect: {query: {q: object, id: $ph}, path: /kind/fit, equals: fill}
+  - expect: {query: {q: object, id: $ph}, path: /decorative, equals: false}
+  - expect: {query: {q: object, id: $ph}, path: /rect, equals: {x: 36, y: 268, w: 540, h: 250}}
+  - expect: {query: {q: view}, path: /selection, equals: [$ph]}
+  - expect: {query: {q: view}, path: /picture_target, is_null: true}
+  - expect: {query: {q: view}, path: /status, equals: "Placed photo.png into the picture frame"}
+  - expect: {query: {q: assets}, len: 1}
+  # the Picture card now offers "Change Picture"
+  - expect_ui: {label: "Change Picture"}
+  - expect_ui: {label: "Choose Picture", exists: false}
+
+  # --- 3. the fill and the mark's removal are one undo step: one Cmd+Z brings the placeholder back as it was
+  # (asset null, decorative true, so the ribbon would fill it again); Cmd+Shift+Z re-applies both.
+  - expect: {query: {q: history}, path: /undo, equals: $u0+1}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: history}, path: /undo, equals: $u0}
+  - expect: {query: {q: history}, path: /redo, equals: 1}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, is_null: true}
+  - expect: {query: {q: object, id: $ph}, path: /decorative, equals: true}
+  - expect: {query: {q: object, id: $ph}, path: /rect, equals: {x: 36, y: 268, w: 540, h: 250}}
+  - expect: {query: {q: object_count, page: 0}, equals: 5}
+  - expect: {query: {q: view}, path: /selection, equals: [$ph]}
+  - expect: {query: {q: view}, path: /picture_target, equals: $ph}
+  - key: {key: "Z", command: true, shift: true}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+1}
+  - expect: {query: {q: history}, path: /redo, equals: 0}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, equals: $asset1}
+  - expect: {query: {q: object, id: $ph}, path: /kind/fit, equals: fill}
+  - expect: {query: {q: object, id: $ph}, path: /decorative, equals: false}
+  - expect: {query: {q: view}, path: /picture_target, is_null: true}
+
+  # --- 4. "Change Picture" on the Picture card aims the dialog at the full frame: stripes.jpg replaces the
+  # asset (a new asset id, later than the first), the id and the rect stay, no new object. The frame was no
+  # longer decorative, so this is a plain single step.
+  - click: {label: "Change Picture"}
+  - expect_ui: {label: "Insert Picture"}
+  - expect: {query: {q: view}, path: /picture_dialog/into, equals: $ph}
+  - fill: {label: "Picture file", text: "fixtures/stripes.jpg"}
+  - click: {label: "Place Picture"}
+  - expect: {query: {q: view}, path: /picture_dialog, is_null: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 5}
+  - expect: {query: {q: page_objects, page: 0}, path: /2, equals: $ph}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, not_equals: $asset1}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, gt: $asset1, as: asset2}
+  - expect: {query: {q: object, id: $ph}, path: /kind/fit, equals: fill}
+  - expect: {query: {q: object, id: $ph}, path: /decorative, equals: false}
+  - expect: {query: {q: object, id: $ph}, path: /rect, equals: {x: 36, y: 268, w: 540, h: 250}}
+  - expect: {query: {q: view}, path: /selection, equals: [$ph]}
+  - expect: {query: {q: view}, path: /status, equals: "Placed stripes.jpg into the picture frame"}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+2}
+
+  # --- 5. Insert › Picture with the full frame still selected does not replace it (Publisher's rule): the
+  # dialog is aimed at a new frame, and placing photo.png adds a sixth object, centred on the page, which is
+  # then the selection. Cmd+Z takes it away again and leaves the frame's stripes alone.
+  - expect: {query: {q: view}, path: /picture_target, is_null: true}
+  - click: {label: "Picture"}
+  - expect_ui: {label: "Insert Picture"}
+  - expect: {query: {q: view}, path: /picture_dialog/into, is_null: true}
+  - expect_ui: {label: "Placed on the page as a new picture frame."}
+  - fill: {label: "Picture file", text: "fixtures/photo.png"}
+  - click: {label: "Place Picture"}
+  - expect: {query: {q: view}, path: /picture_dialog, is_null: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 6}
+  - expect: {query: {q: page_objects, page: 0}, path: /5, gt: $ph, as: new1}
+  - expect: {query: {q: view}, path: /selection, equals: [$new1]}
+  - expect: {query: {q: object, id: $new1}, path: /kind/type, equals: image}
+  - expect: {query: {q: object, id: $new1}, path: /kind/asset, gt: $asset2}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, equals: $asset2}
+  - expect: {query: {q: view}, path: /status, equals: "Placed photo.png"}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+3}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+2}
+  - expect: {query: {q: history}, path: /redo, equals: 1}
+  - expect: {query: {q: object_count, page: 0}, equals: 5}
+  - expect: {query: {q: page_objects, page: 0}, not_contains: $new1}
+  - expect: {query: {q: page_objects, page: 0}, path: /2, equals: $ph}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, equals: $asset2}
+
+  # --- 6. a double-click on the frame (Select tool) selects it and opens the dialog for it; Escape cancels the
+  # dialog and keeps the selection and the picture.
+  - click_at: {at: [306, 393], double: true}
+  - expect: {query: {q: view}, path: /selection, equals: [$ph]}
+  - expect_ui: {label: "Insert Picture"}
+  - expect: {query: {q: view}, path: /picture_dialog/into, equals: $ph}
+  - key: {key: "Escape"}
+  - expect_ui: {label: "Insert Picture", exists: false}
+  - expect: {query: {q: view}, path: /picture_dialog, is_null: true}
+  - expect: {query: {q: view}, path: /selection, equals: [$ph]}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, equals: $asset2}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+2}
+
+  # --- 7. two Cmd+Z take the frame back to the empty, decorative placeholder. A file dropped on its centre
+  # fills that frame (no new object, decorative cleared, one step, the redo stack gone). A second file dropped
+  # on an empty part of the page, in the left margin at (8, 600) (the body text box starts at x 36), makes a new
+  # frame with its top-left corner at the drop point. The redo stack holds three steps then: the two just undone
+  # and the new frame undone in 5; the drop clears it.
+  - key: {key: "Z", command: true}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: history}, path: /undo, equals: $u0}
+  - expect: {query: {q: history}, path: /redo, equals: 3}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, is_null: true}
+  - expect: {query: {q: object, id: $ph}, path: /decorative, equals: true}
+  - expect: {query: {q: object_count, page: 0}, equals: 5}
+  - drop_file: {path: fixtures/photo.png, at: [306, 393]}
+  - expect: {query: {q: object_count, page: 0}, equals: 5}
+  - expect: {query: {q: page_objects, page: 0}, path: /2, equals: $ph}
+  # (ids are reused after an undo, which puts the id counter back, so this asset is only compared for presence)
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, gt: 0, as: asset3}
+  - expect: {query: {q: object, id: $ph}, path: /kind/fit, equals: fill}
+  - expect: {query: {q: object, id: $ph}, path: /decorative, equals: false}
+  - expect: {query: {q: object, id: $ph}, path: /rect, equals: {x: 36, y: 268, w: 540, h: 250}}
+  - expect: {query: {q: view}, path: /selection, equals: [$ph]}
+  - expect: {query: {q: view}, path: /status, equals: "Placed photo.png into the picture frame"}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+1}
+  - expect: {query: {q: history}, path: /redo, equals: 0}
+  - drop_file: {path: fixtures/stripes.jpg, at: [8, 600]}
+  - expect: {query: {q: object_count, page: 0}, equals: 6}
+  - expect: {query: {q: page_objects, page: 0}, path: /5, gt: $ph, as: dropped}
+  - expect: {query: {q: view}, path: /selection, equals: [$dropped]}
+  - expect: {query: {q: object, id: $dropped}, path: /kind/type, equals: image}
+  - expect: {query: {q: object, id: $dropped}, path: /kind/asset, gt: $asset3}
+  - expect: {query: {q: object, id: $dropped}, path: /rect/x, approx: [8, 1]}
+  - expect: {query: {q: object, id: $dropped}, path: /rect/y, approx: [600, 1]}
+  - expect: {query: {q: object, id: $dropped}, path: /decorative, equals: false}
+  - expect: {query: {q: view}, path: /status, equals: "Placed stripes.jpg"}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, equals: $asset3}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+2}
+
+  # --- 8. round trip: the engine's save / open equality, then Save -> New -> Open through the dialogs keep the
+  # filled frame (its id, rect, asset, fit and cleared mark) and the dropped frame.
+  - expect_roundtrip: {}
+  - click: {label: "Save"}
+  - expect_ui: {label: "Save Publication"}
+  - fill: {label: "File name", text: "placed.npub"}
+  - click: {label: "Save File"}
+  - expect: {query: {q: session}, path: /dirty, equals: false}
+  - expect: {query: {q: session}, path: /path, ends_with: "placed.npub"}
+  - click: {label: "New"}
+  - expect_ui: {label: "Choose a template"}
+  - click: {label: "Blank publication"}
+  - click: {label: "Create"}
+  - expect: {query: {q: object_count, page: 0}, equals: 0}
+  - click: {label: "Open"}
+  - expect_ui: {label: "Recent: placed.npub"}
+  - click: {label: "Recent: placed.npub"}
+  - expect: {query: {q: session}, path: /path, ends_with: "placed.npub"}
+  - expect: {query: {q: page_count}, equals: 1}
+  - expect: {query: {q: object_count, page: 0}, equals: 6}
+  - expect: {query: {q: page_objects, page: 0}, path: /2, equals: $ph}
+  - expect: {query: {q: page_objects, page: 0}, path: /5, equals: $dropped}
+  - expect: {query: {q: object, id: $ph}, path: /kind/type, equals: image}
+  - expect: {query: {q: object, id: $ph}, path: /kind/asset, is_null: false}
+  - expect: {query: {q: object, id: $ph}, path: /kind/fit, equals: fill}
+  - expect: {query: {q: object, id: $ph}, path: /decorative, equals: false}
+  - expect: {query: {q: object, id: $ph}, path: /rect, equals: {x: 36, y: 268, w: 540, h: 250}}
+  - expect: {query: {q: object, id: $dropped}, path: /kind/asset, is_null: false}
+  - expect: {query: {q: object, id: $dropped}, path: /rect/x, approx: [8, 1]}
+  - expect: {query: {q: object, id: $dropped}, path: /rect/y, approx: [600, 1]}
+  # only the two assets in use are kept
+  - expect: {query: {q: assets}, len: 2}
+  # the reopened frame holds a picture, so a click on it offers "Change Picture", not a fill target
+  - click_at: [306, 393]
+  - expect: {query: {q: view}, path: /selection, equals: [$ph]}
+  - expect: {query: {q: view}, path: /picture_target, is_null: true}
+  - expect_ui: {label: "Change Picture"}
+  - expect_ui: {label: "Choose Picture", exists: false}
