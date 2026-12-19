@@ -17,6 +17,7 @@ mod inspector;
 mod pages;
 mod pane;
 mod picker;
+mod picture_ui;
 mod print;
 mod recent;
 mod recovery;
@@ -88,8 +89,10 @@ pub enum Dialog {
     Open {
         path: String,
     },
+    /// Insert a picture: into the picture frame `into` (UI-35), or as a new frame on the page.
     InsertPicture {
         path: String,
+        into: Option<Id>,
     },
     /// Save the publication into "My templates" (from the Save dialog).
     SaveTemplate {
@@ -981,7 +984,8 @@ impl NewpubApp {
             return;
         }
         // Double-click on a text frame starts editing at the word under the pointer; on a shape, typing in it
-        // (it gets a story the first time); on a table, in the cell under the pointer.
+        // (it gets a story the first time); on a table, in the cell under the pointer; on a picture frame, it
+        // opens the Insert Picture dialog for that frame.
         if self.tool == Tool::Select
             && resp.double_clicked()
             && let Some(p) = resp.interact_pointer_pos()
@@ -1007,6 +1011,13 @@ impl NewpubApp {
                         let pos = self.hit_text(cell, x, y);
                         self.select_word(cell, pos);
                     }
+                    return;
+                }
+                // On a picture frame, choosing its picture (UI-35): the frame keeps its size and place.
+                Some((id, ObjectKind::Image(_))) if self.takes_picture(id) => {
+                    self.end_text_edit();
+                    self.selection = vec![id];
+                    self.open_picture_dialog(Some(id));
                     return;
                 }
                 _ => {}

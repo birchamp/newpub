@@ -495,6 +495,12 @@ impl Session {
                 id: frame,
                 patch: ImagePatch { asset: Some(aid), fit: Some(Fit::Fill), ..Default::default() },
             })?;
+            // A placeholder is marked decorative so the accessibility check passes while it is empty; the
+            // picture that goes in is content and asks for alt text.
+            if d.objects.get(&frame).is_some_and(|o| o.decorative) {
+                let patch = ObjectPatch { decorative: Some(false), ..Default::default() };
+                d.apply(&Command::SetObject { id: frame, patch })?;
+            }
             self.commit(d, None);
             return Ok(Outcome { created: vec![frame, aid] });
         }

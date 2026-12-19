@@ -155,8 +155,16 @@ impl NewpubApp {
             if ribbon_button(ui, ic::TEXT_T, "Text Box", self.tool == Tool::TextBox, true).clicked() {
                 self.tool = Tool::TextBox;
             }
-            if ribbon_button(ui, ic::IMAGE, "Picture", false, true).clicked() {
-                self.dialog = Dialog::InsertPicture { path: String::new() };
+            let target = self.picture_target();
+            if ribbon_button(ui, ic::IMAGE, "Picture", false, true)
+                .on_hover_text(if target.is_some() {
+                    "Put a picture into the selected empty picture frame"
+                } else {
+                    "Place a picture on the page (select an empty picture frame first to fill it instead)"
+                })
+                .clicked()
+            {
+                self.open_picture_dialog(target);
             }
             if ribbon_button(ui, ic::FILE_TEXT, "Text File", false, frame.is_some())
                 .on_disabled_hover_text("Select a text box first")

@@ -70,24 +70,11 @@ impl NewpubApp {
                 self.guard(Pending::OpenFile(path));
                 continue;
             }
-            // A picture: its top-left corner goes where it was dropped on the page, else it is centred.
+            // A picture: dropped on an empty picture frame it fills that frame (UI-35); otherwise its top-left
+            // corner goes where it was dropped on the page, else it is centred.
             let at = pointer.filter(|p| self.canvas_rect.contains(*p)).map(|p| self.screen_to_page(p));
-            let a = SessionAction::InsertPicture {
-                path: path.to_string_lossy().to_string(),
-                page: Some(self.page),
-                x: at.map(|a| newpub_engine::core::Length(a.0)),
-                y: at.map(|a| newpub_engine::core::Length(a.1)),
-                width: None,
-                height: None,
-                into: None,
-                link: false,
-            };
-            if let Some(o) = self.act(a) {
-                self.selection = o.created.first().copied().into_iter().collect();
-                self.caret = None;
-                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                self.status = format!("Placed {name}");
-            }
+            let into = at.and_then(|(x, y)| self.empty_picture_frame_at(x, y));
+            self.place_picture(path.to_string_lossy().to_string(), into, at);
         }
         if std::mem::take(&mut self.close_window) {
             self.close_confirmed = true;
