@@ -92,7 +92,7 @@ jobs:
       - name: Linux packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libgtk-3-dev libgxps-utils poppler-utils cups cups-pdf default-jre-headless
+          sudo apt-get install -y libxkbcommon-dev libgtk-3-dev libgxps-utils poppler-utils cups printer-driver-cups-pdf default-jre-headless
           sudo systemctl start cups || sudo service cups start
           sudo lpadmin -d PDF || true
           lpstat -t || true
