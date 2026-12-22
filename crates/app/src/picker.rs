@@ -213,8 +213,25 @@ pub fn show(app: &mut NewpubApp, ctx: &egui::Context, st: &mut PickerState) -> b
                                     st.choice = Choice::Blank;
                                     st.preset = i;
                                     if !w.is_empty() {
+                                        let sideways = is_landscape(st) == Some(true);
+                                        let (w, h) = if sideways { (h, w) } else { (w, h) };
                                         st.width = w.to_string();
                                         st.height = h.to_string();
+                                    }
+                                }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let landscape = is_landscape(st);
+                            for (icon, name, want) in
+                                [(ic::FILE, "Portrait", false), (ic::RECTANGLE, "Landscape", true)]
+                            {
+                                let on = st.choice == Choice::Blank && landscape == Some(want);
+                                if widgets::small_button(ui, icon, name, on, true).clicked() {
+                                    st.choice = Choice::Blank;
+                                    if landscape == Some(!want) {
+                                        std::mem::swap(&mut st.width, &mut st.height);
                                     }
                                 }
                             }
@@ -224,7 +241,7 @@ pub fn show(app: &mut NewpubApp, ctx: &egui::Context, st: &mut PickerState) -> b
                         labeled_field(ui, "Page height", &mut st.height);
                         ui.add_space(10.0);
                         section_title(ui, "More publication types");
-                        egui::ScrollArea::vertical().id_salt("types").max_height(170.0).show(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt("types").max_height(140.0).show(ui, |ui| {
                             for (id, name) in &st.types {
                                 let on = st.choice == Choice::PubType(id.clone());
                                 if widgets::small_button(ui, ic::CARDS, name, on, true).clicked() {
@@ -340,6 +357,12 @@ fn gallery(
         }
     });
     close
+}
+
+/// Whether the page size typed is wider than it is high; `None` for a square page or a size that is not one.
+fn is_landscape(st: &PickerState) -> Option<bool> {
+    let (w, h) = (parse_len(&st.width)?.0, parse_len(&st.height)?.0);
+    (w != h).then_some(w > h)
 }
 
 fn section_title(ui: &mut egui::Ui, text: &str) {

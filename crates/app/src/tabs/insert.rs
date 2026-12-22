@@ -25,6 +25,8 @@ enum Open {
 #[derive(Default)]
 pub(crate) struct InsertState {
     open: Open,
+    /// Symbols inserted before, newest first.
+    recent_symbols: String,
     rows: String,
     cols: String,
     wordart_text: String,
@@ -70,6 +72,31 @@ const SPECIALS: [(&str, SpecialChar); 7] = [
     ("Line Break", SpecialChar::LineBreak),
     ("Tab Character", SpecialChar::Tab),
 ];
+
+/// The symbols church programs, notices and cards ask for most.
+const SYMBOLS: &str = "·•©®™°½¼¾…‘’“”–—♪♫†‡✝★✓→←×÷±§¶€£¢";
+const SYMBOLS_PER_ROW: usize = 6;
+
+/// A grid of symbol buttons, each named by its symbol; `pick` is the one clicked.
+fn symbol_grid(
+    ui: &mut egui::Ui,
+    salt: &str,
+    symbols: impl Iterator<Item = char>,
+    enabled: bool,
+    pick: &mut Option<char>,
+) {
+    egui::Grid::new(salt).spacing([4.0, 4.0]).show(ui, |ui| {
+        for (i, c) in symbols.enumerate() {
+            let text = egui::RichText::new(c).size(16.0);
+            if ui.add_enabled(enabled, egui::Button::new(text).min_size(egui::vec2(28.0, 28.0))).clicked() {
+                *pick = Some(c);
+            }
+            if i % SYMBOLS_PER_ROW == SYMBOLS_PER_ROW - 1 {
+                ui.end_row();
+            }
+        }
+    });
+}
 
 /// Strings of a JSON array result.
 fn strings(v: Option<serde_json::Value>) -> Vec<String> {
@@ -224,6 +251,9 @@ impl NewpubApp {
                     .clicked()
                 {
                     self.insert_ui.open = Open::Symbols;
+                    if let Some(saved) = self.recent.setting("symbols") {
+                        self.insert_ui.recent_symbols = saved;
+                    }
                 }
             });
             ui.vertical(|ui| {
@@ -240,10 +270,12 @@ impl NewpubApp {
 
     pub(crate) fn insert_windows(&mut self, ctx: &egui::Context) {
         let mut close = false;
+        // Below the ribbon, in the corner of the canvas beside the page.
+        let at = self.view.canvas_area.left_top() + egui::vec2(16.0, 16.0);
         match self.insert_ui.open {
             Open::None => return,
             Open::Table => {
-                egui::Window::new("New Table").collapsible(false).resizable(false).show(ctx, |ui| {
+                egui::Window::new("New Table").default_pos(at).collapsible(false).resizable(false).show(ctx, |ui| {
                     labeled_field(ui, "Rows", &mut self.insert_ui.rows);
                     labeled_field(ui, "Columns", &mut self.insert_ui.cols);
                     let rows = self.insert_ui.rows.trim().parse::<usize>().ok().filter(|n| (1..=100).contains(n));
@@ -268,7 +300,7 @@ impl NewpubApp {
                 });
             }
             Open::WordArt => {
-                egui::Window::new("New WordArt").collapsible(false).resizable(false).show(ctx, |ui| {
+                egui::Window::new("New WordArt").default_pos(at).collapsible(false).resizable(false).show(ctx, |ui| {
                     labeled_field(ui, "WordArt text", &mut self.insert_ui.wordart_text);
                     let styles = self.insert_ui.wordart_styles.clone();
                     if !styles.is_empty() {
@@ -308,44 +340,47 @@ impl NewpubApp {
                 });
             }
             Open::Shapes => {
-                egui::Window::new("Shape Gallery").collapsible(false).resizable(false).show(ctx, |ui| {
-                    let mut pick = None;
-                    for k in &self.insert_ui.shapes {
-                        if let Some(label) = shape_label(k)
-                            && ui.button(label).clicked()
-                        {
-                            pick = shape_kind(k);
+                egui::Window::new("Shape Gallery").default_pos(at).collapsible(false).resizable(false).show(
+                    ctx,
+                    |ui| {
+                        let mut pick = None;
+                        for k in &self.insert_ui.shapes {
+                            if let Some(label) = shape_label(k)
+                                && ui.button(label).clicked()
+                            {
+                                pick = shape_kind(k);
+                            }
                         }
-                    }
-                    if let Some(kind) = pick {
-                        let size = 144.0;
-                        let s = &self.session.doc().setup;
-                        let rect = Rect::new((s.width.0 - size) / 2.0, (s.height.0 - size) / 2.0, size, size);
-                        let stroke = Some(core::Stroke {
-                            color: Color::BLACK,
-                            width: Length(1.0),
-                            dash: Dash::Solid,
-                            cap: LineCap::Butt,
-                            join: LineJoin::Miter,
-                        });
-                        let out = self.act(Command::AddShape {
-                            page: Some(self.page),
-                            master: None,
-                            rect,
-                            kind,
-                            fill: Some(Color::rgb(255, 255, 255)),
-                            stroke,
-                        });
-                        close = self.select_created(out);
-                    }
-                    ui.separator();
-                    if widgets::secondary_button(ui, "Cancel").clicked() {
-                        close = true;
-                    }
-                });
+                        if let Some(kind) = pick {
+                            let size = 144.0;
+                            let s = &self.session.doc().setup;
+                            let rect = Rect::new((s.width.0 - size) / 2.0, (s.height.0 - size) / 2.0, size, size);
+                            let stroke = Some(core::Stroke {
+                                color: Color::BLACK,
+                                width: Length(1.0),
+                                dash: Dash::Solid,
+                                cap: LineCap::Butt,
+                                join: LineJoin::Miter,
+                            });
+                            let out = self.act(Command::AddShape {
+                                page: Some(self.page),
+                                master: None,
+                                rect,
+                                kind,
+                                fill: Some(Color::rgb(255, 255, 255)),
+                                stroke,
+                            });
+                            close = self.select_created(out);
+                        }
+                        ui.separator();
+                        if widgets::secondary_button(ui, "Cancel").clicked() {
+                            close = true;
+                        }
+                    },
+                );
             }
             Open::Blocks => {
-                egui::Window::new("Building Blocks").collapsible(false).show(ctx, |ui| {
+                egui::Window::new("Building Blocks").default_pos(at).collapsible(false).show(ctx, |ui| {
                     let mut pick = None;
                     let mut cats: Vec<String> = Vec::new();
                     for (_, c) in &self.insert_ui.blocks {
@@ -384,44 +419,84 @@ impl NewpubApp {
                 });
             }
             Open::Link => {
-                egui::Window::new("Insert Hyperlink").collapsible(false).resizable(false).show(ctx, |ui| {
-                    labeled_field(ui, "Link address", &mut self.insert_ui.url);
-                    let url = self.insert_ui.url.trim().to_string();
-                    let frame = self.selected_frame();
-                    ui.horizontal(|ui| {
-                        if widgets::primary_button(ui, "Apply Link").clicked()
-                            && !url.is_empty()
-                            && let Some(f) = frame
-                        {
-                            let end = self.insertion_point(f);
-                            let cmd = Command::SetHyperlink { target: f, start: 0, end, url: Some(url), page: None };
-                            if self.act(cmd).is_some() {
+                egui::Window::new("Insert Hyperlink").default_pos(at).collapsible(false).resizable(false).show(
+                    ctx,
+                    |ui| {
+                        labeled_field(ui, "Link address", &mut self.insert_ui.url);
+                        let url = self.insert_ui.url.trim().to_string();
+                        let frame = self.selected_frame();
+                        ui.horizontal(|ui| {
+                            if widgets::primary_button(ui, "Apply Link").clicked()
+                                && !url.is_empty()
+                                && let Some(f) = frame
+                            {
+                                let end = self.insertion_point(f);
+                                let cmd =
+                                    Command::SetHyperlink { target: f, start: 0, end, url: Some(url), page: None };
+                                if self.act(cmd).is_some() {
+                                    close = true;
+                                }
+                            }
+                            if widgets::secondary_button(ui, "Cancel").clicked() {
                                 close = true;
                             }
+                        });
+                        widgets::hint(ui, "Links the whole text box.");
+                    },
+                );
+            }
+            Open::Symbols => {
+                egui::Window::new("Special Characters")
+                    .default_pos(at)
+                    .default_width(216.0)
+                    .collapsible(false)
+                    .resizable(false)
+                    .show(ctx, |ui| {
+                        let frame = self.selected_frame();
+                        ui.set_max_width(216.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (label, ch) in SPECIALS {
+                                if ui.add_enabled(frame.is_some(), egui::Button::new(label)).clicked()
+                                    && let Some(f) = frame
+                                {
+                                    let at = self.insertion_point(f);
+                                    if self
+                                        .act(Command::InsertSpecialChar { target: f, at: Some(at), char: ch })
+                                        .is_some()
+                                        && self.caret_in(f).is_some()
+                                    {
+                                        self.place_caret(f, at + 1, false);
+                                    }
+                                }
+                            }
+                        });
+                        ui.separator();
+                        let mut pick = None;
+                        if !self.insert_ui.recent_symbols.is_empty() {
+                            widgets::hint(ui, "Recently used");
+                            symbol_grid(
+                                ui,
+                                "recent",
+                                self.insert_ui.recent_symbols.chars(),
+                                frame.is_some(),
+                                &mut pick,
+                            );
+                            ui.add_space(4.0);
                         }
-                        if widgets::secondary_button(ui, "Cancel").clicked() {
+                        widgets::hint(ui, "Symbols");
+                        symbol_grid(ui, "all", SYMBOLS.chars(), frame.is_some(), &mut pick);
+                        if let (Some(c), Some(f)) = (pick, frame) {
+                            self.type_at_caret(f, &c.to_string());
+                            let old = self.insert_ui.recent_symbols.chars().filter(|o| *o != c);
+                            self.insert_ui.recent_symbols =
+                                std::iter::once(c).chain(old).take(SYMBOLS_PER_ROW).collect();
+                            self.recent.set_setting("symbols", &self.insert_ui.recent_symbols);
+                        }
+                        ui.separator();
+                        if widgets::secondary_button(ui, "Done").clicked() {
                             close = true;
                         }
                     });
-                    widgets::hint(ui, "Links the whole text box.");
-                });
-            }
-            Open::Symbols => {
-                egui::Window::new("Special Characters").collapsible(false).resizable(false).show(ctx, |ui| {
-                    let frame = self.selected_frame();
-                    for (label, ch) in SPECIALS {
-                        if ui.add_enabled(frame.is_some(), egui::Button::new(label)).clicked()
-                            && let Some(f) = frame
-                        {
-                            let at = Some(self.insertion_point(f));
-                            self.act(Command::InsertSpecialChar { target: f, at, char: ch });
-                        }
-                    }
-                    ui.separator();
-                    if widgets::secondary_button(ui, "Done").clicked() {
-                        close = true;
-                    }
-                });
             }
         }
         if close {

@@ -31,17 +31,26 @@ fn config_file() -> Option<PathBuf> {
 impl Recent {
     /// The saved theme (true = dark), when the list is persistent and a choice was saved.
     pub fn dark_mode(&self) -> Option<bool> {
-        let t = std::fs::read_to_string(self.store.as_ref()?.with_file_name("theme")).ok()?;
-        Some(t.trim() == "dark")
+        Some(self.setting("theme")? == "dark")
     }
 
     /// Saves the theme choice next to the list (persistent lists only).
     pub fn set_dark_mode(&self, dark: bool) {
+        self.set_setting("theme", if dark { "dark" } else { "light" });
+    }
+
+    /// A small setting kept as a file next to the list: `None` when nothing was saved, or the list is not kept.
+    pub fn setting(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(self.store.as_ref()?.with_file_name(name)).ok().map(|t| t.trim().to_string())
+    }
+
+    /// Saves a setting `setting` reads back (persistent lists only).
+    pub fn set_setting(&self, name: &str, value: &str) {
         if let Some(store) = &self.store {
             if let Some(dir) = store.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            let _ = std::fs::write(store.with_file_name("theme"), if dark { "dark" } else { "light" });
+            let _ = std::fs::write(store.with_file_name(name), value);
         }
     }
 

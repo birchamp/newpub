@@ -6,19 +6,36 @@ use newpub_engine::Session;
 use newpub_engine::layout::FontStore;
 use std::sync::Arc;
 
+/// The folders an agent may use, when one works in the window (`--agent`).
+type Agent = Option<Vec<std::path::PathBuf>>;
+
 fn main() -> eframe::Result {
     let mut session = Session::new(Arc::new(FontStore::with_system()));
     session.base_dir = std::env::current_dir().unwrap_or_default();
     // `--agent` serves MCP on stdin/stdout for an AI agent (docs/agent.md); any other argument is a file to open
     // (double-click on a .npub file), which then replaces the template picker.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let agent = args.iter().any(|a| a == "--agent");
-    let opened = args.iter().find(|a| !a.starts_with("--")).cloned().is_some_and(|path| {
+    // `--agent-dir <folder>` (repeatable) lets the agent use files there too.
+    let mut agent = None;
+    let mut dirs = vec![];
+    let mut file = None;
+    let mut rest = args.into_iter();
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "--agent" => agent = Some(()),
+            "--agent-dir" => dirs.extend(rest.next().map(|d| session.base_dir.join(d))),
+            a if a.starts_with("--") => {}
+            _ => file = file.or(Some(a)),
+        }
+    }
+    let agent = agent.map(|()| dirs);
+    let opened = file.is_some_and(|path| {
         // A Publisher file is imported by the app on its first frame, so it reports what it imported.
         if path.to_ascii_lowercase().ends_with(".pub") {
             newpub_app::request_open(session.base_dir.join(&path));
             return true;
         }
+        let path = session.base_dir.join(path).to_string_lossy().to_string();
         session.run(&newpub_engine::Action::Session(newpub_engine::SessionAction::Open { path })).is_ok()
     });
     let mut viewport = egui::ViewportBuilder::default().with_title("newpub").with_inner_size([1280.0, 860.0]);
@@ -29,20 +46,13 @@ fn main() -> eframe::Result {
 }
 
 #[cfg(target_os = "macos")]
-fn launch(viewport: egui::ViewportBuilder, session: Session, opened: bool, agent: bool) -> eframe::Result {
+fn launch(viewport: egui::ViewportBuilder, session: Session, opened: bool, agent: Agent) -> eframe::Result {
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    macos::run(options, move || {
-        let mut app = with_recovery(NewpubApp::new(session).with_persistent_recent());
-        app.startup_picker = !opened && !agent;
-        if agent {
-            app.attach_agent();
-        }
-        app
-    })
+    macos::run(options, move || desktop_app(session, opened, agent))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn launch(viewport: egui::ViewportBuilder, session: Session, opened: bool, agent: bool) -> eframe::Result {
+fn launch(viewport: egui::ViewportBuilder, session: Session, opened: bool, agent: Agent) -> eframe::Result {
     // OpenGL first; computers without OpenGL 2 (some virtual machines, old drivers) fall back to wgpu, which uses
     // Direct3D 12 (with its software renderer) on Windows, Metal on macOS and Vulkan on Linux.
     let session = std::cell::RefCell::new(Some(session));
@@ -54,12 +64,7 @@ fn launch(viewport: egui::ViewportBuilder, session: Session, opened: bool, agent
             options,
             Box::new(|_cc| {
                 let session = session.borrow_mut().take().ok_or("the app was already started")?;
-                let mut app = with_recovery(NewpubApp::new(session).with_persistent_recent());
-                app.startup_picker = !opened && !agent;
-                if agent {
-                    app.attach_agent();
-                }
-                Ok(Box::new(app))
+                Ok(Box::new(desktop_app(session, opened, agent.clone())))
             }),
         );
         match result {
@@ -158,6 +163,24 @@ mod macos {
             let _: () = msg_send![app, setDelegate: delegate];
         }
     }
+}
+
+/// The app as the desktop program runs it.
+fn desktop_app(session: Session, opened: bool, agent: Agent) -> NewpubApp {
+    let mut app = with_recovery(NewpubApp::new(session).with_persistent_recent());
+    app.clipboard_html = Some(Box::new(|| arboard::Clipboard::new().ok()?.get().html().ok()));
+    app.startup_picker = !opened && agent.is_none();
+    match agent {
+        // The person and the agent name files from the same folder: the one newpub was started in.
+        Some(dirs) => {
+            for dir in dirs {
+                app.allow_agent_dir(dir);
+            }
+            app.attach_agent();
+        }
+        None => app = app.with_save_folder(),
+    }
+    app
 }
 
 /// AutoRecover copies and the user's own templates live in newpub's config folder; a recovery copy is written

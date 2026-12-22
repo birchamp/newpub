@@ -105,6 +105,16 @@ fn mcp_over_stdio() {
     let r = call("tools/call", json!({"name": "newpub_save", "arguments": {"path": "agent.newspub"}}));
     assert_eq!(r["isError"], false, "{r}");
     assert!(dir.join("agent.newspub").is_file());
+    // A file that is already there is replaced only when asked; the open publication's own file is not in question.
+    std::fs::write(dir.join("notes.pdf"), "mine").unwrap();
+    let r = call("tools/call", json!({"name": "newpub_export_pdf", "arguments": {"path": "notes.pdf"}}));
+    assert_eq!(r["isError"], true, "{r}");
+    assert_eq!(std::fs::read_to_string(dir.join("notes.pdf")).unwrap(), "mine");
+    let r =
+        call("tools/call", json!({"name": "newpub_export_pdf", "arguments": {"path": "notes.pdf", "overwrite": true}}));
+    assert_eq!(r["isError"], false, "{r}");
+    let r = call("tools/call", json!({"name": "newpub_save", "arguments": {"path": "agent.newspub"}}));
+    assert_eq!(r["isError"], false, "{r}");
     // Errors are tool results, not protocol errors.
     let r = call("tools/call", json!({"name": "newpub_action", "arguments": {"action": "no_such_action"}}));
     assert_eq!(r["isError"], true);
@@ -115,5 +125,26 @@ fn mcp_over_stdio() {
     drop(mcp);
     let status = child.wait().unwrap();
     assert!(status.success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The command line: an object that names a command after an action's name is the next action, not its arguments.
+#[test]
+fn command_line_undo_then_redo() {
+    let dir = std::env::temp_dir().join(format!("newpub-agent-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_newpub-agent"))
+        .args(["--bundled-fonts", "exec", "--save=pages.newspub", "duplicate_page", r#"{"page": 0}"#])
+        .args(["undo", r#"{"cmd": "redo"}"#])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = Command::new(env!("CARGO_BIN_EXE_newpub-agent"))
+        .args(["--bundled-fonts", "query", "--file", "pages.newspub", r#"{"q": "page_count"}"#])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "2");
     let _ = std::fs::remove_dir_all(&dir);
 }

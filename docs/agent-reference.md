@@ -678,6 +678,27 @@ Type text as a user would: consecutive typing at the insertion point coalesces i
 - `target`: `Id`
 - `at`: `Option<usize>` *(optional)*
 - `text`: `String`
+- `attrs`: `Option<CharAttrs>` *(optional)* — Run formatting of the typed text (default: that of the char before it).
+  - `style`: `Option<Id>` — Character style applied to the run (only meaningful on runs, not inside style definitions).
+  - `font`: `Option<String>`
+  - `size`: `Option<Length>`
+  - `bold`: `Option<bool>`
+  - `italic`: `Option<bool>`
+  - `underline`: `Option<bool>`
+  - `strike`: `Option<bool>`
+  - `color`: `Option<Color>` (see Types)
+  - `tracking`: `Option<f64>` — Tracking in 1/1000 em (positive = looser).
+  - `scale`: `Option<f64>` — Horizontal glyph scaling in percent (100 = normal).
+  - `kerning`: `Option<bool>` — Font kerning (OpenType `kern`).
+  - `ligatures`: `Option<bool>` — Standard ligatures (OpenType `liga`, `clig`).
+  - `dlig`: `Option<bool>` — Discretionary ligatures (OpenType `dlig`).
+  - `features`: `Option<Vec<String>>` — Additional OpenType feature tags, e.g. `["ss01", "onum"]`.
+  - `baseline`: `Option<Baseline>` (see Types)
+  - `caps`: `Option<Caps>` (see Types)
+  - `lang`: `Option<String>` — BCP-47 language tag for spelling and hyphenation ("zxx" = do not proof).
+  - `link`: `Option<Link>` (see Types) — Hyperlink on this run (EX-05).
+  - `field`: `Option<crate::field::Field>` (see Types) — This char is a field (it must be `field::FIELD_CHAR`); see core::field.
+  - `effects`: `Option<TextEffects>` (see Types) — Text effects (TY-18). `Some(empty)` removes inherited effects.
 
 ### `insert_picture`
 Insert a picture file. Without a size it is placed at its natural size (96 dpi), scaled to fit the page margins. With only `width` (or `height`) the other side keeps the aspect ratio.

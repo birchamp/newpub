@@ -101,7 +101,7 @@ steps:
   - expect: {query: {q: para_attrs, target: $f, at: 12}, path: /align, equals: "left"}
   - expect: {query: {q: view}, path: /text_format/align, equals: null}
 
-  # --- the shortcut rule: Italic on the first paragraph; a caret in the second without a selection, Cmd+I makes all of it italic
+  # --- the shortcut: Italic on the first paragraph; with a caret in the second, Cmd+I is for the next text only
   - click_at: [1.2in, $y1-4]
   - key: {key: "Home"}
   - key: {key: "End", shift: true}
@@ -113,13 +113,18 @@ steps:
   - click_at: [1.2in, $y2-4]
   - expect: {query: {q: view}, path: /text_selection/0, gte: 12, as: caret}
   - expect: {query: {q: view}, path: /text_selection/1, equals: $caret}
-  - expect: {query: {q: view}, path: /text_format/italic, equals: null}
-  - expect: {query: {q: view}, path: /text_format/mixed_text, equals: true}
+  - expect: {query: {q: view}, path: /text_format/italic, equals: false}
+  - expect: {query: {q: view}, path: /text_format/mixed_text, equals: false}
   - expect: {query: {q: view}, path: /text_format/align, equals: "left"}
+  - key: {key: "I", command: true}
+  - expect: {query: {q: view}, path: /text_format/italic, equals: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /italic, equals: false}
+  # all of the text selected and mixed: Cmd+I turns it on for all of it, then off
+  - key: {key: "A", command: true}
+  - expect: {query: {q: view}, path: /text_format/italic, equals: null}
   - key: {key: "I", command: true}
   - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /italic, equals: true}
   - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /italic, equals: true}
-  - expect: {query: {q: view}, path: /text_format/italic, equals: true}
   - key: {key: "I", command: true}
   - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /italic, equals: false}
   - expect: {query: {q: char_attrs, target: $f, at: 12}, path: /italic, equals: false}

@@ -21,6 +21,7 @@ steps:
   - expect: {query: {q: story_text, target: $fid}, equals: "Hello from the UI"}
   # typing is one undo step
   - expect: {query: {q: history}, path: /undo, equals: 2}
+  - key: {key: "A", command: true}
   - click: {label: "Bold"}
   - expect: {query: {q: char_attrs, target: $fid, at: 0}, path: /bold, equals: true}
   - click: {label: "Export PDF"}

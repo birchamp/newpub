@@ -19,6 +19,7 @@ steps:
   - drag: {from: [1in, 4in], to: [5in, 6in]}
   - type: {text: "Coloured and spaced"}
   - expect: {query: {q: page_objects, page: 0}, path: /1, gt: 0, as: f}
+  - key: {key: "A", command: true}
   - fill: {label: "Text color", text: "#cc0000"}
   - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /color/r, equals: 204}
   - fill: {label: "Line spacing", text: "1.5"}

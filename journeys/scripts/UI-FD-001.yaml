@@ -1,0 +1,60 @@
+id: UI-FD-001
+title: File dialogs that do not lose work — a suggested name from the publication, a question before a file is replaced, Keep Both under a free name, no question for the publication's own file, and the same for exports and folders
+covers: [UI-40]
+ui: true
+steps:
+  - click: {label: "Text Box"}
+  - drag: {from: [1in, 1in], to: [6in, 3in]}
+  - type: {text: "First program"}
+  # a name without an ending gets one
+  - click: {label: "Save"}
+  - fill: {label: "File name", text: "program"}
+  - click: {label: "Save File"}
+  - expect_files: {dir: ".", contains: ["program.npub"]}
+  - expect: {query: {q: session}, path: /dirty, equals: false}
+  # its own file: no question
+  - type: {text: "!"}
+  - click: {label: "Save"}
+  - click: {label: "Save File"}
+  - expect: {query: {q: session}, path: /dirty, equals: false}
+  - expect_ui: {label: "Save File", exists: false}
+  # the export is named after it; the second export asks, and Cancel changes nothing
+  - key: {key: "E", command: true}
+  - click: {label: "Export"}
+  - expect_pdf: {file: program.pdf, text_contains: ["First program!"]}
+  - type: {text: "?"}
+  - key: {key: "E", command: true}
+  - click: {label: "Export"}
+  - expect_ui: {label: "“program.pdf” is already in that folder. Replace it?"}
+  - click: {label: "Cancel"}
+  - expect_pdf: {file: program.pdf, text_contains: ["First program!"]}
+  - key: {key: "E", command: true}
+  - click: {label: "Export"}
+  - click: {label: "Keep Both"}
+  - click: {label: "Export"}
+  - expect_pdf: {file: "program 2.pdf", text_contains: ["First program!?"]}
+  - key: {key: "E", command: true}
+  - click: {label: "Export"}
+  - click: {label: "Replace"}
+  - expect_pdf: {file: program.pdf, text_contains: ["First program!?"]}
+  - click: {label: "Save"}
+  - click: {label: "Save File"}
+  # another publication never lands on the first one unasked
+  - click: {label: "New"}
+  - click: {label: "Create"}
+  - click: {label: "Text Box"}
+  - drag: {from: [1in, 1in], to: [6in, 3in]}
+  - type: {text: "Second program"}
+  - click: {label: "Save"}
+  - fill: {label: "File name", text: "program.npub"}
+  - click: {label: "Save File"}
+  - expect_ui: {label: "“program.npub” is already in that folder. Replace it?"}
+  - expect: {query: {q: session}, path: /dirty, equals: true}
+  - click: {label: "Keep Both"}
+  - click: {label: "Save File"}
+  - expect_files: {dir: ".", contains: ["program.npub", "program 2.npub"]}
+  - expect: {query: {q: session}, path: /dirty, equals: false}
+  - click: {label: "Open"}
+  - click: {label: "Recent: program.npub"}
+  - expect: {query: {q: page_objects, page: 0}, path: /0, gt: 0, as: a}
+  - expect: {query: {q: story_text, target: $a}, equals: "First program!?"}

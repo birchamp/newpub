@@ -72,6 +72,9 @@ pub enum SessionAction {
         #[serde(default)]
         at: Option<usize>,
         text: String,
+        /// Run formatting of the typed text (default: that of the char before it).
+        #[serde(default)]
+        attrs: Option<CharAttrs>,
     },
     /// Insert a picture file. Without a size it is placed at its natural size (96 dpi), scaled to fit
     /// the page margins. With only `width` (or `height`) the other side keeps the aspect ratio.

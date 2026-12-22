@@ -93,6 +93,15 @@ impl Story {
         last.cloned().unwrap_or_default()
     }
 
+    /// The run attrs text typed at `at` takes: those of the char before it (typing continues the formatting),
+    /// but never its field; in an empty story, the placeholder's typing attrs.
+    pub fn typing_attrs_at(&self, at: usize) -> CharAttrs {
+        match (&self.typing_attrs, self.chars.is_empty()) {
+            (Some(t), true) => t.clone(),
+            _ => CharAttrs { field: None, ..self.span_attrs_at(at.saturating_sub(1)) },
+        }
+    }
+
     fn check_range(&self, r: &Range<usize>) -> Result<(), CoreError> {
         if r.start > r.end || r.end > self.len() {
             return Err(CoreError::BadRange { start: r.start, end: r.end, len: self.len() });
@@ -109,15 +118,7 @@ impl Story {
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let n = text.chars().count();
-        let attrs = attrs.unwrap_or_else(|| match (&self.typing_attrs, self.chars.is_empty()) {
-            (Some(t), true) => t.clone(),
-            _ => {
-                // Typing continues the formatting before it, but never extends a field.
-                let mut a = self.span_attrs_at(at.saturating_sub(1));
-                a.field = None;
-                a
-            }
-        });
+        let attrs = attrs.unwrap_or_else(|| self.typing_attrs_at(at));
         // Paragraph attrs: a new paragraph inherits the attrs of the one it splits.
         let pi = self.para_index_at(at);
         let new_paras = text.matches(PARA_SEP).count();

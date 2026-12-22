@@ -60,7 +60,9 @@ instead of the system's fonts.
 Tool failures come back as results with `isError: true` and a message that names the `newpub_reference`
 search to run, so the agent can read them and try again (only an unknown tool name is a protocol error).
 Every tool's `structuredContent` is a JSON object; a query whose answer is a number, string or list returns
-it as `{"result": …}`. `newpub_actions` refuses, up front, a batch that contains `undo`, `redo`,
+it as `{"result": …}`. A tool that would replace a file that already exists (other than the open publication's
+own) fails unless it is called with `"overwrite": true`; on the command line the file named is always written.
+`newpub_action` does not take `begin_group` or `end_group`; `newpub_actions` is one undo step. `newpub_actions` refuses, up front, a batch that contains `undo`, `redo`,
 `begin_group`, `end_group` or an action that replaces the publication, unless `undo_group` is false.
 
 Conventions the agent needs: geometry is in points (72 per inch) from the page's top-left corner, y down;
@@ -89,12 +91,24 @@ newpub_export_pdf {path: "spring.pdf", standard: "pdf_ua1"}
 `newpub --agent` starts the app with the MCP server on its stdin/stdout. The window shows the publication
 the agent is working on; every change appears at once and the status bar says what the agent did ("Agent:
 insert_text"). The person can select, type, undo (the agent's batches are single undo steps) and save as
-usual; the agent sees those changes in its next `newpub_status`. An agent change ends any text editing the
-person was doing, and the current page and selection stay valid when the agent deletes things.
+usual; the agent sees those changes in its next `newpub_status`. The person's caret stays with the text it is in
+when the agent changes that text around it, and the current page and selection stay valid when the agent deletes
+things.
 
-The person's unsaved work is safe: while the publication has unsaved changes, `newpub_new`, `newpub_open`
-and any action that replaces the publication (`new_document`, `open`, `import_pub`, `new_from_builtin`, …)
-are refused with a message that tells the agent to save first or ask. When the client disconnects, the
+The person's unsaved work is safe: while the publication has changes the person has not saved, `newpub_new`,
+`newpub_open` and any action that replaces the publication (`new_document`, `open`, `import_pub`,
+`new_from_builtin`, …) are refused, and so is saving over the person's own file. Only the person can end that, by
+saving or discarding their work; an agent that saves a copy does not. `set_autosave` and `recover_autosave` are
+refused in the window, because AutoRecover is the person's.
+
+An agent in the window reads and writes files in three places: the folder newpub was started in, the folder of
+the open publication, and folders named with `--agent-dir <folder>` (repeatable):
+
+```sh
+newpub --agent --agent-dir ~/Pictures/church
+```
+
+When the client disconnects, the
 window stays open with the publication and the status bar says "Agent disconnected"; MCP clients that kill
 the server process on exit would close the window with it, so save before the session ends.
 

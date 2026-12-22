@@ -259,6 +259,9 @@ impl Session {
                 Ok(Outcome::default())
             }
             Redo => {
+                if self.group.is_some() {
+                    return Err(EngineError::Other("cannot redo inside an undo group".into()));
+                }
                 let cur = self.doc.clone();
                 let next = self.history.redo(cur).ok_or(EngineError::Nothing("redo"))?;
                 self.doc = next;
@@ -284,7 +287,7 @@ impl Session {
                 }
                 Ok(Outcome::default())
             }
-            TypeText { target, at, text } => {
+            TypeText { target, at, text, attrs } => {
                 let sid = self.doc.story_of(*target)?;
                 let len = self.doc.story(sid)?.len();
                 let at = at.unwrap_or(len);
@@ -295,7 +298,7 @@ impl Session {
                     _ => None,
                 };
                 let mut d = self.doc.clone();
-                d.apply(&Command::InsertText { target: sid, at: Some(at), text: text.clone(), attrs: None })?;
+                d.apply(&Command::InsertText { target: sid, at: Some(at), text: text.clone(), attrs: attrs.clone() })?;
                 let coalesce = key.or_else(|| Some(format!("type:{}", sid.0)));
                 if self.typing.map(|(s, n)| s != sid || n != at).unwrap_or(true) {
                     self.history.seal();

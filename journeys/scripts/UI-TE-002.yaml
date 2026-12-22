@@ -1,0 +1,152 @@
+id: UI-TE-002
+title: Formatting at a caret and typing helpers — bold, size, font and clear apply to what is typed next, the Font list takes the typing meant for it, Home / End / Up / Down work in text that does not fit, smart quotes and dashes with Undo, letter spacing and all caps, symbols, and paste with its formatting
+covers: [UI-36, UI-37, UI-38, UI-39]
+ui: true
+steps:
+  - click: {label: "Text Box"}
+  - drag: {from: [1in, 1in], to: [6in, 3in]}
+  - type: {text: "Plain "}
+  - expect: {query: {q: page_objects, page: 0}, path: /0, gt: 0, as: f}
+  # --- a caret and no selection: Bold changes no text, only what is typed next
+  - key: {key: "B", command: true}
+  - expect: {query: {q: view}, path: /text_format/bold, equals: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /bold, equals: false}
+  - fill: {label: "Font size", text: "24"}
+  - key: {key: "Enter"}
+  - expect: {query: {q: story_text, target: $f}, equals: "Plain "}
+  - expect: {query: {q: view}, path: /text_format/size, equals: 24}
+  - type: {text: "bold"}
+  - type: {text: " too"}
+  - expect: {query: {q: story_text, target: $f}, equals: "Plain bold too"}
+  - expect: {query: {q: char_attrs, target: $f, at: 4}, path: /bold, equals: false}
+  - expect: {query: {q: char_attrs, target: $f, at: 6}, path: /bold, equals: true}
+  - expect: {query: {q: char_attrs, target: $f, at: 13}, path: /size, equals: 24}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /size, equals: 11}
+  # moving the caret drops a choice that was not used
+  - key: {key: "I", command: true}
+  - key: {key: "ArrowLeft"}
+  - key: {key: "ArrowRight"}
+  - expect: {query: {q: view}, path: /text_format/italic, equals: false}
+  # Clear Formatting at a caret: the next text is plain, the old text stays
+  - click: {label: "Clear Formatting"}
+  - type: {text: "."}
+  - expect: {query: {q: char_attrs, target: $f, at: 14}, path: /bold, equals: false}
+  - expect: {query: {q: char_attrs, target: $f, at: 13}, path: /bold, equals: true}
+  # --- the Font list: what is typed finds a font and never reaches the page
+  - click: {label: "Font"}
+  - type: {text: "serif"}
+  - expect: {query: {q: story_text, target: $f}, equals: "Plain bold too."}
+  - expect_ui: {label: "Liberation Serif"}
+  - expect_ui: {label: "Carlito", exists: false}
+  - key: {key: "Enter"}
+  - expect_ui: {label: "Find a font", exists: false}
+  - expect: {query: {q: view}, path: /text_format/font, equals: "Liberation Serif"}
+  - expect: {query: {q: story_text, target: $f}, equals: "Plain bold too."}
+  - type: {text: "x"}
+  - expect: {query: {q: char_attrs, target: $f, at: 15}, path: /font, equals: "Liberation Serif"}
+  - expect: {query: {q: char_attrs, target: $f, at: 14}, path: /font, equals: "Carlito"}
+  # Escape closes the list only: the caret stays
+  - click: {label: "Font"}
+  - key: {key: "Escape"}
+  - expect_ui: {label: "Find a font", exists: false}
+  - expect: {query: {q: view}, path: /editing, equals: true}
+  # --- a box selected without a caret still formats all of it; letter spacing and all caps
+  - key: {key: "Escape"}
+  - expect: {query: {q: view}, path: /editing, equals: false}
+  - click: {label: "Bold"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /bold, equals: true}
+  - click: {label: "All caps"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /caps, equals: "all_caps"}
+  - expect: {query: {q: view}, path: /text_format/all_caps, equals: true}
+  - click: {label: "Small caps"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /caps, equals: "small_caps"}
+  - fill: {label: "Letter spacing", text: "5%"}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /tracking, equals: 50}
+  - expect: {query: {q: view}, path: /text_format/letter_spacing, equals: 5}
+
+  # --- text that does not fit: the keys go by its own lines
+  - key: {key: "Escape"}
+  - click: {label: "Text Box"}
+  - drag: {from: [1in, 5in], to: [3in, 5.6in]}
+  - expect: {query: {q: page_objects, page: 0}, path: /1, gt: 0, as: g}
+  - paste: {text: "line 01\nline 02\nline 03\nline 04\nline 05\nline 06\nline 07\nline 08\nline 09\nline 10"}
+  - click_at: {at: [1.2in, 5.1in], double: true}
+  - key: {key: "End", command: true}
+  - expect: {query: {q: view}, path: /text_selection, equals: [79, 79]}
+  - key: {key: "Home"}
+  - expect: {query: {q: view}, path: /text_selection, equals: [72, 72]}
+  - key: {key: "End", shift: true}
+  - expect: {query: {q: view}, path: /text_selection, equals: [72, 79]}
+  - key: {key: "ArrowRight"}
+  - key: {key: "ArrowUp"}
+  - expect: {query: {q: view}, path: /text_selection, equals: [71, 71]}
+  - key: {key: "ArrowDown"}
+  - expect: {query: {q: view}, path: /text_selection, equals: [79, 79]}
+  # up through the hidden lines and into the shown ones, then down again to the end
+  - key: {key: "ArrowUp"}
+  - key: {key: "ArrowUp"}
+  - key: {key: "ArrowUp"}
+  - key: {key: "ArrowUp"}
+  - key: {key: "ArrowUp"}
+  - key: {key: "ArrowUp"}
+  - key: {key: "ArrowUp"}
+  - key: {key: "ArrowUp"}
+  - key: {key: "ArrowUp"}
+  - expect: {query: {q: view}, path: /text_selection/0, lt: 9}
+  - key: {key: "ArrowDown"}
+  - key: {key: "ArrowDown"}
+  - key: {key: "ArrowDown"}
+  - key: {key: "ArrowDown"}
+  - key: {key: "ArrowDown"}
+  - key: {key: "ArrowDown"}
+  - key: {key: "ArrowDown"}
+  - key: {key: "ArrowDown"}
+  - key: {key: "ArrowDown"}
+  - key: {key: "ArrowDown"}
+  - expect: {query: {q: view}, path: /text_selection/0, gte: 72}
+
+  # --- smart quotes and dashes; Undo brings back what was typed
+  - key: {key: "A", command: true}
+  - type: {text: "\"Joy\" -- it's"}
+  - expect: {query: {q: story_text, target: $g}, equals: "“Joy” – it’s"}
+  - type: {text: "'"}
+  - expect: {query: {q: story_text, target: $g}, equals: "“Joy” – it’s’"}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: story_text, target: $g}, equals: "“Joy” – it’s'"}
+  - click: {label: "Review"}
+  - click: {label: "Smart Quotes"}
+  - key: {key: "A", command: true}
+  - type: {text: "\"a\"--"}
+  - expect: {query: {q: story_text, target: $g}, equals: "\"a\"--"}
+  - click: {label: "Smart Quotes"}
+
+  # --- symbols go in at the caret, one after another
+  - key: {key: "A", command: true}
+  - type: {text: "ab"}
+  - key: {key: "ArrowLeft"}
+  - click: {label: "Insert"}
+  - click: {label: "Special Character"}
+  - click: {label: "•"}
+  - click: {label: "½"}
+  - click: {label: "Em Dash"}
+  - expect: {query: {q: story_text, target: $g}, equals: "a•½—b"}
+  - expect: {query: {q: view}, path: /text_selection, equals: [4, 4]}
+  - expect_ui: {label: "Recently used"}
+  - click: {label: "Done"}
+
+  # --- paste from another program keeps bold, italic, underline and paragraphs, as one undo step
+  - key: {key: "A", command: true}
+  - paste: {text: "Welcome friends\nAll are here", html: "<html><body><p><b>Welcome</b> <i>friends</i></p><p>All <u>are</u> here</p></body></html>"}
+  - expect: {query: {q: story_text, target: $g}, equals: "Welcome friends\nAll are here"}
+  - expect: {query: {q: char_attrs, target: $g, at: 0}, path: /bold, equals: true}
+  - expect: {query: {q: char_attrs, target: $g, at: 9}, path: /bold, equals: false}
+  - expect: {query: {q: char_attrs, target: $g, at: 9}, path: /italic, equals: true}
+  - expect: {query: {q: char_attrs, target: $g, at: 21}, path: /underline, equals: true}
+  - expect: {query: {q: view}, path: /text_selection, equals: [28, 28]}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: story_text, target: $g}, equals: "a•½—b"}
+  # HTML left over from an earlier copy is not used for other text
+  - key: {key: "A", command: true}
+  - paste: {text: "Something else", html: "<b>Welcome</b>"}
+  - expect: {query: {q: story_text, target: $g}, equals: "Something else"}
+  - expect_roundtrip: {}

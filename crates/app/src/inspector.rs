@@ -25,6 +25,10 @@ fn buf<'a>(f: &'a mut InspectorFields, key: &'static str) -> &'a mut String {
 /// Width of the right-hand input column.
 const INPUT_W: f32 = 84.0;
 
+const SPACING_HOVER: &str = "Extra space between letters, as a percentage of the type size (0 is normal)";
+const MIXED_TEXT_HOVER: &str = "Mixed formatting in this text. A button turns its style on for all of it.";
+const MIXED_PARAS_HOVER: &str = "These paragraphs differ. A button or a typed value applies to all of them.";
+
 /// Labels of the Text box card's continued-notice checkboxes (Publisher's wording).
 const CONTINUED_ON_LABEL: &str = "Include 'Continued on page…'";
 const CONTINUED_FROM_LABEL: &str = "Include 'Continued from page…'";
@@ -212,6 +216,25 @@ fn color_field(
     out
 }
 
+/// Adds something over what is already there, without moving what comes next.
+fn overlaid(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let mut over = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+    add(&mut over);
+}
+
+/// "Mixed" at the right end of a card's title, with what it means as its tooltip. It is drawn over the title row,
+/// so the fields under it stay where they are when the selection changes.
+fn mixed_note(ui: &mut egui::Ui, card_top: f32, mixed: bool, hover: &str) {
+    if !mixed {
+        return;
+    }
+    let p = widgets::pal(ui);
+    let right = ui.max_rect().right();
+    let rect =
+        egui::Rect::from_min_max(egui::pos2(right - 48.0, card_top + 12.0), egui::pos2(right - 12.0, card_top + 30.0));
+    ui.put(rect, egui::Label::new(RichText::new(MIXED_HINT).size(11.0).color(p.text_muted))).on_hover_text(hover);
+}
+
 /// A `widgets::section` card with the compact 4px row rhythm inside.
 fn card<R>(ui: &mut egui::Ui, icon: &str, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     widgets::section(ui, icon, title, |ui| {
@@ -269,10 +292,15 @@ impl NewpubApp {
             if let Some(target) = self.text_cards_target()
                 && let Some((paras, start, end)) = self.para_summary(target)
             {
+                let mixed = self.text_summary(target).is_some_and(|(t, ..)| t.any_mixed());
+                let top = ui.cursor().top();
                 card(ui, icons::TEXT_AA, "Text", |ui| self.text_section(ui, target, &paras.style));
+                overlaid(ui, |ui| mixed_note(ui, top, mixed, MIXED_TEXT_HOVER));
+                let top = ui.cursor().top();
                 card(ui, icons::TEXT_ALIGN_LEFT, "Paragraph", |ui| {
                     self.paragraph_section(ui, target, &paras, start, end)
                 });
+                overlaid(ui, |ui| mixed_note(ui, top, paras.any_mixed(), MIXED_PARAS_HOVER));
             }
             match &obj.kind {
                 ObjectKind::Text(_) => {
@@ -332,9 +360,9 @@ impl NewpubApp {
 
     /// `style` is the paragraph style of the paragraphs the Paragraph card acts on (the Style choice applies there).
     fn text_section(&mut self, ui: &mut egui::Ui, frame: Id, style: &Agg<Option<String>>) {
-        // Shows and edits the selected text while editing, else the whole story. Each value is the one the range
+        // Shows and edits the selected text (or what is typed next at the caret) while editing, else the story. Each value is the one the range
         // has everywhere, or mixed: shown blank, and a button that is not pressed turns its style on for all of it.
-        let Some((t, start, end)) = self.text_summary(frame) else { return };
+        let Some((t, ..)) = self.text_summary(frame) else { return };
         let p = widgets::pal(ui);
         let color_now = t.color.get().cloned();
         let color_edit = {
@@ -367,11 +395,12 @@ impl NewpubApp {
         let combo = egui::ComboBox::from_id_salt("font")
             .width(ui.available_width() - 8.0)
             .selected_text(shown)
-            .show_ui(ui, |ui| {
-                for f in &families {
-                    ui.selectable_value(&mut font, f.clone(), f);
-                }
-            });
+            .height(320.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show_ui(ui, |ui| self.font_list(ui, &families, &mut font));
+        if combo.inner.is_none() {
+            buf(&mut self.fields.more, "find_font").clear();
+        }
         combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Font"));
         let mut patch = CharAttrs::default();
         if font != before {
@@ -379,10 +408,13 @@ impl NewpubApp {
         }
         if let Some(c) = color_edit.filter(|c| color_now.as_ref() != Some(c)) {
             let attrs = CharAttrs { color: Some(c), ..Default::default() };
-            self.act_run(format!("tcolor:{frame}"), Command::FormatChars { target: frame, start, end, attrs });
+            self.format_text(frame, attrs, Some(format!("tcolor:{frame}")));
         }
         let size_model = t.size.get().map(|s| fmt_num(*s));
         let size_edit = field_opt(ui, &mut self.fields.size, "Font size", size_model.as_deref());
+        let spacing_model = t.tracking.get().map(|v| fmt_num(v / 10.0));
+        let spacing_buf = buf(&mut self.fields.more, "letter_spacing");
+        let spacing = field_impl(ui, spacing_buf, "Letter spacing", spacing_model.as_deref(), Some(SPACING_HOVER));
         toggle_row(ui, |ui| {
             for (icon, label, toggle) in [
                 (icons::TEXT_B, "Bold", CharToggle::Bold),
@@ -398,24 +430,38 @@ impl NewpubApp {
                 }
             }
         });
-        if t.any_mixed() {
-            widgets::hint(ui, "Mixed formatting in this text. A button turns its style on for all of it.");
-        }
+        let mut clear = false;
+        ui.horizontal(|ui| {
+            let all_caps = CharToggle::AllCaps;
+            if widgets::small_button(ui, icons::TEXT_T, "All caps", t.is_on(all_caps), true).clicked() {
+                patch.overlay(&t.patch_for(all_caps));
+            }
+            clear = widgets::small_button(ui, icons::ERASER, "Clear Formatting", false, true)
+                .on_hover_text(
+                    "Remove character formatting from the selected text (or the whole story, when its box is selected)",
+                )
+                .clicked();
+        });
         if !patch.is_empty() {
-            self.act(Command::FormatChars { target: frame, start, end, attrs: patch });
+            self.format_text(frame, patch, None);
         }
-        if widgets::small_button(ui, icons::ERASER, "Clear Formatting", false, true)
-            .on_hover_text("Remove character formatting from the selected text (or the whole story)")
-            .clicked()
-        {
-            self.act(Command::ClearCharFormat { target: frame, start, end });
+        if clear {
+            self.clear_text_format(frame);
         }
         if let Some(v) = size_edit
             && let Some(v) = core::units::parse_length(&v).filter(|v| (1.0..=999.0).contains(v))
             && t.size.get().is_none_or(|s| (v - s).abs() > 1e-9)
         {
             let attrs = CharAttrs { size: Some(Length(v)), ..Default::default() };
-            self.act_run(format!("size:{frame}"), Command::FormatChars { target: frame, start, end, attrs });
+            self.format_text(frame, attrs, Some(format!("size:{frame}")));
+        }
+        if let Some(v) = spacing
+            && let Ok(v) = v.trim().trim_end_matches('%').trim_end().parse::<f64>()
+            && (-50.0..=300.0).contains(&v)
+            && t.tracking.get().is_none_or(|s| (v * 10.0 - s).abs() > 1e-9)
+        {
+            let attrs = CharAttrs { tracking: Some(v * 10.0), ..Default::default() };
+            self.format_text(frame, attrs, Some(format!("tracking:{frame}")));
         }
         if !styles.is_empty() {
             let current = style.get().map(|name| name.clone().unwrap_or_else(|| "None".into()));
@@ -431,6 +477,35 @@ impl NewpubApp {
                     clear_overrides: false,
                 });
             }
+        }
+    }
+
+    /// The open Font list: a field that narrows it as you type (Enter takes the first match), and the families.
+    fn font_list(&mut self, ui: &mut egui::Ui, families: &[String], font: &mut String) {
+        let find = buf(&mut self.fields.more, "find_font");
+        let r = ui.add(egui::TextEdit::singleline(find).hint_text("Type to find a font").desired_width(f32::INFINITY));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "Find a font"));
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if !r.has_focus() && !enter {
+            r.request_focus();
+        }
+        let want = find.trim().to_lowercase();
+        let mut matches: Vec<&String> = families.iter().filter(|f| f.to_lowercase().contains(&want)).collect();
+        // Names that start with what was typed come first.
+        matches.sort_by_key(|f| !f.to_lowercase().starts_with(&want));
+        let mut picked = matches.first().filter(|_| enter && !want.is_empty()).map(|f| f.to_string());
+        if matches.is_empty() {
+            widgets::hint(ui, "No font has that name");
+        }
+        for f in matches {
+            let r = ui.selectable_label(*f == *font, f);
+            if r.clicked() {
+                picked = Some(f.clone());
+            }
+        }
+        if let Some(f) = picked {
+            *font = f;
+            ui.close();
         }
     }
 
@@ -481,9 +556,6 @@ impl NewpubApp {
                 });
             }
         });
-        if rp.any_mixed() {
-            widgets::hint(ui, "These paragraphs differ. A button or a typed value applies to all of them.");
-        }
         if patch != ParaAttrs::default() {
             self.act(Command::FormatParas { target: frame, start, end, attrs: patch });
         }
@@ -665,14 +737,22 @@ impl NewpubApp {
     /// last or first box, a master page) the checkbox is greyed out and its tooltip says why; a flag that is
     /// already on stays clickable so it can be cleared.
     fn continued_toggles(&mut self, ui: &mut egui::Ui, id: Id, on: bool, from: bool) {
-        let doc = self.session.doc();
         let pos = self.chain_of(id);
+        // As the layout does, a notice names the nearest box that shows text; with none, the neighbouring box.
+        let layout = self.session.layout();
+        let has_text =
+            |f: &Id| layout.frames.get(f).is_some_and(|fl| fl.lines.iter().any(|l| !l.char_range.is_empty()));
+        let near = |ids: Vec<Id>| ids.iter().copied().find(has_text).or(ids.first().copied());
+        let (after, before) = match &pos {
+            Some((i, c)) => (near(c[i + 1..].to_vec()), near(c[..*i].iter().rev().copied().collect())),
+            None => (None, None),
+        };
+        let doc = self.session.doc();
         let here = doc.page_of(id);
         let on_page = here.is_some();
-        // The neighbouring box's page: its label for the tooltip, and whether it is this page (nothing is drawn then).
-        let page_of = |f: Option<&Id>| f.and_then(|f| doc.page_of(*f)).map(|p| (doc.page_label(p), Some(p) == here));
-        let next = pos.as_ref().and_then(|(i, c)| page_of(c.get(i + 1)));
-        let prev = pos.as_ref().and_then(|(i, c)| page_of(i.checked_sub(1).and_then(|k| c.get(k))));
+        // That box's page: its label for the tooltip, and whether it is this page (nothing is drawn then).
+        let page_of = |f: Option<Id>| f.and_then(|f| doc.page_of(f)).map(|p| (doc.page_label(p), Some(p) == here));
+        let (next, prev) = (page_of(after), page_of(before));
         // Every selected text box with its two flags; the first selected box is the one the card shows.
         let targets: Vec<(Id, bool, bool)> = self
             .selection

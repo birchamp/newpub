@@ -1,6 +1,6 @@
 //! The "Print publication" window and handing the job to the OS print system (PR-07).
 
-use crate::{NewpubApp, labeled_field};
+use crate::{NewpubApp, labeled_field, sheets};
 #[cfg(windows)]
 #[path = "print_win.rs"]
 mod print_win;
@@ -23,11 +23,14 @@ pub struct PrintState {
     printer: usize,
     copies: String,
     pages: String,
+    /// "Copies per sheet": index into `sheets::choices`.
+    sheet: usize,
 }
 
 impl PrintState {
-    pub fn new() -> PrintState {
-        PrintState { printers: list_printers(), printer: 0, copies: "1".into(), pages: String::new() }
+    pub fn new(app: &NewpubApp) -> PrintState {
+        let sheet = sheets::default_choice(app.session.doc());
+        PrintState { printers: list_printers(), printer: 0, copies: "1".into(), pages: String::new(), sheet }
     }
 }
 
@@ -119,6 +122,7 @@ pub fn show(app: &mut NewpubApp, ctx: &egui::Context, st: &mut PrintState) -> bo
             labeled_field(ui, "Copies", &mut st.copies);
             labeled_field(ui, "Pages", &mut st.pages);
             widgets::hint(ui, "Leave Pages empty for all, or type e.g. 2-3 or 1,3-4.");
+            sheets::picker(ui, app.session.doc(), &mut st.sheet);
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -149,26 +153,39 @@ fn send(app: &mut NewpubApp, st: &PrintState) -> bool {
         }
     };
     let printer = st.printers.get(st.printer).cloned().unwrap_or_else(|| DEFAULT_PRINTER.into());
+    let imposition = sheets::layout(app.session.doc(), st.sheet);
     // Windows prints natively through GDI; journeys (print_spool) still get a PDF spool file.
     #[cfg(windows)]
     if app.print_spool.is_none() {
         let title = app.session.doc().meta.title.clone();
         let session = &mut app.session;
-        let mut render = |page: usize, dpi: f64| session.render_page(page, dpi).map_err(|e| e.to_string());
-        let target = (printer != DEFAULT_PRINTER).then_some(printer.as_str());
-        if let Err(e) = print_win::print(target, copies, &title, &pages, &mut render) {
+        let setup = &session.doc().setup;
+        let plan = newpub_io_pdf::impose::plan(
+            setup.width.0,
+            setup.height.0,
+            &pages,
+            &imposition,
+            session.doc().sheet.as_ref(),
+        );
+        let printed = plan.map_err(|e| e.to_string()).and_then(|plan| {
+            let mut render = |i: usize, dpi: f64| sheets::render_sheet(session, &plan[i], dpi);
+            let target = (printer != DEFAULT_PRINTER).then_some(printer.as_str());
+            print_win::print(target, copies, &title, plan.len(), &mut render)
+        });
+        if let Err(e) = printed {
             app.status = format!("Print failed: {e}");
             return false;
         }
         return finish(app, copies, pages, &printer, None);
     }
-    let bytes = match app.session.pdf_bytes(&PdfOptions { pages: Some(pages.clone()), ..Default::default() }) {
-        Ok(b) => b,
-        Err(e) => {
-            app.status = format!("Print failed: {e}");
-            return false;
-        }
-    };
+    let bytes =
+        match app.session.pdf_bytes(&PdfOptions { pages: Some(pages.clone()), imposition, ..Default::default() }) {
+            Ok(b) => b,
+            Err(e) => {
+                app.status = format!("Print failed: {e}");
+                return false;
+            }
+        };
     let n = app.print_jobs + 1;
     let file = match &app.print_spool {
         Some(dir) => dir.join(format!("job-{n}.pdf")),

@@ -7,6 +7,7 @@ steps:
   - drag: {from: [1in, 1in], to: [5in, 3in]}
   - type: {text: "Formatted through the panel"}
   - expect: {query: {q: document}, path: /pages/0/objects/0, gt: 0, as: f}
+  - key: {key: "A", command: true}
   - click: {label: "Italic"}
   - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /italic, equals: true}
   - fill: {label: "Font size", text: "18"}

@@ -34,6 +34,25 @@ fn sheet(columns: u32, rows: u32, left: f64, top: f64, col_gap: f64) -> Option<S
 fn products() -> Vec<Product> {
     vec![
         Product {
+            id: "half-sheet",
+            label: "Half-sheet program",
+            width: 5.5 * IN,
+            height: 8.5 * IN,
+            margin: 0.5 * IN,
+            size_text: "5.5 x 8.5 in",
+            // Two side by side on Letter paper turned sideways, to cut apart.
+            sheet: Some(SheetLayout {
+                width: Length(11.0 * IN),
+                height: Length(8.5 * IN),
+                columns: 2,
+                rows: 1,
+                left: Length(0.0),
+                top: Length(0.0),
+                col_gap: Length(0.0),
+                row_gap: Length(0.0),
+            }),
+        },
+        Product {
             id: "business-card",
             label: "Business card",
             width: 3.5 * IN,

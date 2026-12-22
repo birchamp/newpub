@@ -12,8 +12,9 @@ steps:
   - agent: {tool: newpub_status, args: {}, path: /pages/0/objects/0/text, check: {equals: "Draft"}}
   - agent: {tool: newpub_action, args: {action: insert_text, args: {target: $a, text: " by a person, finished by an agent"}}}
   - expect: {query: {q: story_text, target: $a}, equals: "Draft by a person, finished by an agent"}
-  # an agent change ends text editing, keeps the selection and tells the person what happened
-  - expect: {query: {q: view}, path: /editing, equals: false}
+  # an agent change keeps the person's caret at its text and the selection, and tells the person what happened
+  - expect: {query: {q: view}, path: /editing, equals: true}
+  - expect: {query: {q: view}, path: /text_selection, equals: [5, 5]}
   - expect: {query: {q: view}, path: /selection, equals: [$a]}
   - expect: {query: {q: view}, path: /status, equals: "Agent: insert_text"}
   - expect_ui: {label: "Agent: insert_text"}
@@ -50,8 +51,18 @@ steps:
   - agent: {tool: newpub_action, args: {action: new_document, args: {width: "8.5in", height: "11in"}}, error: true, path: /text, check: {contains: "unsaved changes"}}
   - expect: {query: {q: page_count}, equals: 2}
   - expect: {query: {q: story_text, target: $a}, equals: "Draft by a person, finished by an agent"}
-  # once saved, a new publication is fine: the view goes back to page 1 with nothing selected
-  - agent: {tool: newpub_save, args: {path: "agent-ui.newspub"}, path: /ok, check: {equals: true}}
+  # an agent's save is not the person's: their work still may not be replaced
+  - agent: {tool: newpub_save, args: {path: "agent-copy.newspub"}, path: /ok, check: {equals: true}}
+  - agent: {tool: newpub_new, args: {}, error: true, path: /text, check: {contains: "ask them to save or discard"}}
+  # nor may it reach outside its folders, overwrite a file unasked, touch AutoRecover or leave a group open
+  - agent: {tool: newpub_save, args: {path: "../outside.newspub"}, error: true, path: /text, check: {contains: "--agent-dir"}}
+  - agent: {tool: newpub_export_pdf, args: {path: "agent-copy.newspub"}, error: true, path: /text, check: {contains: "already exists"}}
+  - agent: {tool: newpub_action, args: {action: set_autosave, args: {dir: "x", every_actions: 1}}, error: true, path: /text, check: {contains: "AutoRecover"}}
+  - agent: {tool: newpub_action, args: {action: begin_group}, error: true, path: /text, check: {contains: "newpub_actions"}}
+  # once the person has saved, a new publication is fine: the view goes back to page 1 with nothing selected
+  - click: {label: "Save"}
+  - fill: {label: "File name", text: "agent-ui.newspub"}
+  - click: {label: "Save File"}
   - expect: {query: {q: session}, path: /dirty, equals: false}
   - expect_roundtrip: {}
   - click: {label: "Page 2"}

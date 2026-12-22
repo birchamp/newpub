@@ -93,6 +93,15 @@ impl NewpubApp {
             if ribbon_button(ui, ic::MAGNIFYING_GLASS, "Find and Replace", self.review_ui.find_open, true).clicked() {
                 self.review_ui.find_open = !self.review_ui.find_open;
             }
+            if ribbon_button(ui, ic::QUOTES, "Smart Quotes", self.smart_typing, true)
+                .on_hover_text(
+                    "Curly quotes and long dashes as you type (-- becomes a dash). Undo brings back what you typed.",
+                )
+                .clicked()
+            {
+                self.smart_typing = !self.smart_typing;
+                self.recent.set_setting("smart-typing", if self.smart_typing { "on" } else { "off" });
+            }
         });
         group(ui, "Publication", |ui| {
             if ribbon_button(ui, ic::INFO, "Properties", self.checker_ui.properties_open, true)

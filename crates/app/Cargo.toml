@@ -13,6 +13,9 @@ anyhow.workspace = true
 eframe.workspace = true
 egui.workspace = true
 serde_json.workspace = true
+# HTML from the OS clipboard (egui hands over plain text only); the version egui-winit uses.
+arboard = { version = "3.6", default-features = false }
+dirs = "6"
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

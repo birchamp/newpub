@@ -304,13 +304,20 @@ pub(crate) fn leading_axis(orig: Rect, handle: usize, d: Vec2) -> Axis {
 /// 1 pt. Dragged past the anchor, the rect shrinks to that minimum and grows out on the other side.
 pub(crate) fn aspect_resize(orig: Rect, handle: usize, d: Vec2, snap_delta: Vec2) -> Rect {
     let (ax, ay) = anchor(orig, handle);
-    let (cx, cy) = dragged_corner(orig, handle, d);
+    let (mut cx, mut cy) = dragged_corner(orig, handle, d);
     let scale = match leading_axis(orig, handle, d) {
-        Axis::X => (cx + f64::from(snap_delta.x) - ax).abs() / orig.w,
-        Axis::Y => (cy + f64::from(snap_delta.y) - ay).abs() / orig.h,
+        Axis::X => {
+            cx += f64::from(snap_delta.x);
+            (cx - ax).abs() / orig.w
+        }
+        Axis::Y => {
+            cy += f64::from(snap_delta.y);
+            (cy - ay).abs() / orig.h
+        }
     };
     let scale = scale.max(1.0 / orig.w).max(1.0 / orig.h);
-    // The side of the anchor the corner is on: the pointer's, or the handle's own when it sits on the anchor.
+    // The side of the anchor the corner is on, the leading edge as snapped (a snap may carry it across): the
+    // pointer's, or the handle's own when it sits on the anchor.
     let side = |delta: f64, own: f64| if delta == 0.0 { own } else { delta.signum() };
     let gx = side(cx - ax, if matches!(handle, 0 | 2) { -1.0 } else { 1.0 });
     let gy = side(cy - ay, if matches!(handle, 0 | 1) { -1.0 } else { 1.0 });
@@ -379,4 +386,30 @@ pub(crate) fn constrain_draw(origin: (f64, f64), d: (f64, f64), snap_delta: Vec2
     let side =
         if dy.abs() > dx.abs() { (dy + f64::from(snap_delta.y)).abs() } else { (dx + f64::from(snap_delta.x)).abs() };
     (origin.0 + sign(dx) * side, origin.1 + sign(dy) * side)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// From every corner: the side that leads ends on the line it snapped to, the opposite corner stays and the
+    /// proportions are kept.
+    #[test]
+    fn proportional_resize_lands_on_the_snapped_line() {
+        let orig = Rect { x: 100.0, y: 100.0, w: 100.0, h: 50.0 };
+        for (handle, out) in [(0, -1.0), (1, 1.0), (2, -1.0), (3, 1.0)] {
+            let dx = 40.0 * out;
+            for snap in [-3.0, 3.0] {
+                let r = aspect_resize(orig, handle, Vec2::new(dx, 0.0), Vec2::new(snap, 0.0));
+                let (ax, ay) = anchor(orig, handle);
+                let (nx, ny) = anchor(r, handle);
+                let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+                assert!(near(ax, nx) && near(ay, ny), "corner {handle}: the opposite corner moved: {r:?}");
+                assert!(near(r.w, 2.0 * r.h), "corner {handle}: {r:?}");
+                let edge = if out < 0.0 { r.x } else { r.right() };
+                let want = if out < 0.0 { orig.x } else { orig.right() } + f64::from(dx + snap);
+                assert!(near(edge, want), "corner {handle}: {edge} is not on the line at {want}");
+            }
+        }
+    }
 }

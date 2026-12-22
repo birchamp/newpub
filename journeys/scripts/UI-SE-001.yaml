@@ -1,0 +1,40 @@
+id: UI-SE-001
+title: Picking what is on the page — a thin line is caught a few points to either side, a hidden object takes no clicks or dropped pictures, Shift-sweep keeps the order of the selection, and an agent's change leaves the person's caret where it was
+covers: [UI-42, UI-35, AG-02]
+ui: true
+steps:
+  - click: {label: "Line"}
+  - drag: {from: [1in, 2in], to: [6in, 2in]}
+  - expect: {query: {q: page_objects, page: 0}, path: /0, gt: 0, as: line}
+  - key: {key: "Escape"}
+  - click_at: [3in, 2.06in]
+  - expect: {query: {q: view}, path: /selection, equals: [$line]}
+  - key: {key: "Escape"}
+  - click_at: [3in, 2.3in]
+  - expect: {query: {q: view}, path: /selection, len: 0}
+  # two boxes; the second is selected first and stays first
+  - click: {label: "Rectangle"}
+  - drag: {from: [1in, 4in], to: [2in, 5in]}
+  - expect: {query: {q: page_objects, page: 0}, path: /1, gt: 0, as: a}
+  - click: {label: "Rectangle"}
+  - drag: {from: [3in, 4in], to: [4in, 5in]}
+  - expect: {query: {q: page_objects, page: 0}, path: /2, gt: 0, as: b}
+  - expect: {query: {q: view}, path: /selection, equals: [$b]}
+  - drag: {from: [0.7in, 3.7in], to: [2.5in, 5.5in], shift: true}
+  - expect: {query: {q: view}, path: /selection, equals: [$b, $a]}
+  - key: {key: "Escape"}
+  # hidden: the click goes to what is shown
+  - agent: {tool: newpub_action, args: {action: set_object, args: {id: $b, patch: {hidden: true}}}}
+  - click_at: [3.5in, 4.5in]
+  - expect: {query: {q: view}, path: /selection, len: 0}
+  # the person's caret stays with its text while an agent adds text before it
+  - click: {label: "Text Box"}
+  - drag: {from: [1in, 6in], to: [6in, 8in]}
+  - expect: {query: {q: page_objects, page: 0}, path: /3, gt: 0, as: t}
+  - type: {text: "one three"}
+  - key: {key: "ArrowLeft"}
+  - agent: {tool: newpub_action, args: {action: insert_text, args: {target: $t, at: 0, text: "zero "}}}
+  - expect: {query: {q: view}, path: /editing, equals: true}
+  - expect: {query: {q: view}, path: /text_selection, equals: [13, 13]}
+  - type: {text: "X"}
+  - expect: {query: {q: story_text, target: $t}, equals: "zero one threXe"}

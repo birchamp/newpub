@@ -113,6 +113,21 @@ impl Session {
         Ok((dedup(v), dedup(h)))
     }
 
+    /// Edges of the grid's columns (x) and rows (y) on a page, without the margins themselves: what the canvas
+    /// draws for "Grid Guides". Empty without a grid.
+    pub fn grid_lines(&self, page: usize) -> (Vec<f64>, Vec<f64>) {
+        let doc = &self.doc;
+        let Some(g) = doc.guides.grid.as_ref().filter(|_| page < doc.pages.len()) else { return Default::default() };
+        let (top, bottom, left, right) = doc.page_margins(page);
+        let inner = |a: f64, b: f64, n: u32| {
+            let mut out = vec![];
+            grid_edges(a, b, n, g.gutter.0, &mut out);
+            out.retain(|p| (p - a).abs() > DEDUP_EPS && (p - b).abs() > DEDUP_EPS);
+            dedup(out)
+        };
+        (inner(left, doc.setup.width.0 - right, g.columns), inner(top, doc.setup.height.0 - bottom, g.rows))
+    }
+
     fn snap(&self, page: usize, rect: Rect, ignore: &[Id], tolerance: f64) -> Result<Value, EngineError> {
         let p = self.doc.pages.get(page).ok_or(CoreError::NoSuchPage(page))?;
         if self.guides.snapping_off {
@@ -242,5 +257,23 @@ fn format_length(pt: f64, units: Units) -> String {
             }
             format!("{sign}{}p{}", picas as u64, trim_num(rem))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use newpub_core::{Command, Length};
+
+    use crate::{Action, Session};
+
+    /// Letter with half-inch margins: two columns and two rows meet at the middle, a gutter apart.
+    #[test]
+    fn grid_lines_are_the_inner_edges() {
+        let mut s = Session::bundled();
+        assert_eq!(s.grid_lines(0), (vec![], vec![]));
+        let grid = Command::SetGridGuides { columns: 2, rows: 2, gutter: Length(12.0) };
+        s.run(&Action::Doc(grid)).unwrap();
+        assert_eq!(s.grid_lines(0), (vec![300.0, 312.0], vec![390.0, 402.0]));
+        assert_eq!(s.grid_lines(9), (vec![], vec![]), "no such page");
     }
 }

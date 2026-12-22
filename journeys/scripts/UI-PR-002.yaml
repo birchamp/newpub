@@ -1,0 +1,37 @@
+id: UI-PR-002
+title: Half-sheet programs — the publication type, two copies side by side on a Letter sheet in Print and Export PDF without setting anything, one per sheet on request, and a landscape page from the start screen
+covers: [UI-41, PG-11, PR-04]
+ui: true
+steps:
+  - click: {label: "New"}
+  - click: {label: "Half-sheet program (5.5 x 8.5 in, 2 per sheet)"}
+  - click: {label: "Create"}
+  - expect: {query: {q: document}, path: /setup/width, equals: 396}
+  - click: {label: "Text Box"}
+  - drag: {from: [1in, 1in], to: [4in, 3in]}
+  - type: {text: "Order of service"}
+  - click: {label: "Add Page"}
+  - expect: {query: {q: page_count}, equals: 2}
+  - key: {key: "P", command: true}
+  - click: {label: "Send to Printer"}
+  # each page fills a sheet of its own, twice
+  - expect_pdf: {file: print-spool/job-1.pdf, pages: 2, page_size: {w: 792, h: 612}, text_contains: ["Order of service"]}
+  - key: {key: "E", command: true}
+  - fill: {label: "PDF file", text: "sheets.pdf"}
+  - click: {label: "Export"}
+  - expect_pdf: {file: sheets.pdf, pages: 2, page_size: {w: 792, h: 612}}
+  - key: {key: "E", command: true}
+  - fill: {label: "PDF file", text: "single.pdf"}
+  - click: {label: "Copies per sheet"}
+  - click: {label: "1 (paper the size of the page)"}
+  - click: {label: "Export"}
+  - expect_pdf: {file: single.pdf, pages: 2, page_size: {w: 396, h: 612}}
+  # a landscape page: the presets keep the way round
+  - click: {label: "Save"}
+  - click: {label: "Save File"}
+  - click: {label: "New"}
+  - click: {label: "Landscape"}
+  - click: {label: "A4"}
+  - click: {label: "Create"}
+  - expect: {query: {q: document}, path: /setup/width, gt: 841}
+  - expect: {query: {q: document}, path: /setup/height, lt: 596}

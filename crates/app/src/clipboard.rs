@@ -3,13 +3,25 @@
 
 use crate::NewpubApp;
 use newpub_engine::SessionAction;
-use newpub_engine::core::{Command, Rect};
+use newpub_engine::core::{CharAttrs, Command, Id, Link, Rect};
+
+/// Text copied in this window: as the OS clipboard has it, and its runs with their formatting.
+pub(crate) struct RichText {
+    plain: String,
+    runs: Vec<(String, CharAttrs)>,
+}
+
+/// The visible characters of a text, to tell whether two forms of it say the same.
+fn letters(s: &str) -> impl Iterator<Item = char> + '_ {
+    s.chars().filter(|c| c.is_alphanumeric())
+}
 
 impl NewpubApp {
     /// Copy (or cut) the selected text while editing, else the selected objects.
     pub(crate) fn copy(&mut self, ctx: &egui::Context, cut: bool) {
         if let Some(frame) = self.edit_target().filter(|f| self.caret_in(*f).is_some()) {
             if let Some(text) = self.selected_text() {
+                self.clip_text = Some(RichText { plain: text.clone(), runs: self.selected_runs() });
                 ctx.copy_text(text);
                 self.clip_objects = None;
                 if cut {
@@ -40,13 +52,79 @@ impl NewpubApp {
         }
     }
 
-    /// Paste: text into the edited story at the caret; objects from the session clipboard; otherwise plain text
+    /// The runs of the selected text with their own formatting.
+    fn selected_runs(&self) -> Vec<(String, CharAttrs)> {
+        let Some(c) = self.caret.filter(|c| c.has_selection()) else { return vec![] };
+        let Some(story) = self.story_id(c.frame).and_then(|s| self.session.doc().story(s).ok()) else { return vec![] };
+        let sel = c.range();
+        story
+            .runs()
+            .map(|(r, a)| (r.start.max(sel.start)..r.end.min(sel.end), a))
+            .filter(|(r, _)| r.start < r.end)
+            .map(|(r, a)| (story.slice(r).to_string(), a.clone()))
+            .collect()
+    }
+
+    /// The formatted runs of the clipboard whose plain text is `text`: copied here, or HTML from another program.
+    fn formatted(&mut self, text: &str) -> Option<Vec<(String, CharAttrs)>> {
+        if let Some(own) = &self.clip_text
+            && own.plain.replace("\r\n", "\n") == text
+        {
+            let styles = &self.session.doc().styles.chars;
+            let mut runs = own.runs.clone();
+            for (_, a) in &mut runs {
+                // What only the publication it was copied from has.
+                a.style = a.style.filter(|s| styles.contains_key(s));
+                a.link = a.link.take().filter(|l| !matches!(l, Link::Page(_)));
+            }
+            return Some(runs);
+        }
+        let runs = crate::html_paste::runs_of(&self.clipboard_html.as_mut()?()?);
+        // The clipboard may have changed since: the HTML must say what the text says.
+        letters(&runs.iter().map(|r| r.0.as_str()).collect::<String>()).eq(letters(text)).then_some(runs)
+    }
+
+    /// Puts formatted runs in at the caret (in place of the selection), as one undo step.
+    fn paste_runs(&mut self, frame: Id, runs: Vec<(String, CharAttrs)>) {
+        let (Some(c), Some(target)) = (self.caret_in(frame), self.story_id(frame)) else { return };
+        let here = self.session.doc().story(target).map(|s| s.typing_attrs_at(c.pos)).unwrap_or_default();
+        let base = self.pending_format().cloned().unwrap_or(here);
+        let r = c.range();
+        let mut at = r.start;
+        self.act(SessionAction::BeginGroup);
+        if c.has_selection() {
+            self.act(Command::DeleteText { target, start: r.start, end: r.end });
+        }
+        for (text, run) in runs {
+            let mut attrs = base.clone();
+            attrs.overlay(&run);
+            let n = text.chars().count();
+            if self.act(Command::InsertText { target, at: Some(at), text, attrs: Some(attrs) }).is_none() {
+                break;
+            }
+            at += n;
+        }
+        self.act(SessionAction::EndGroup);
+        self.place_caret(c.frame, at, false);
+    }
+
+    /// Asks the system for the clipboard; its answer comes back as a paste (`plain` without formatting).
+    fn request_paste(&mut self, ctx: &egui::Context, plain: bool) {
+        self.paste_plain = plain;
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    }
+
+    /// Paste: text into the edited story at the caret, with its bold, italic, underline and paragraphs unless
+    /// `plain`; objects from the session clipboard; otherwise plain text
     /// from the OS clipboard becomes a new text box. `os_text` is the OS clipboard text when the platform sent it.
-    pub(crate) fn paste(&mut self, os_text: Option<&str>) {
+    pub(crate) fn paste(&mut self, os_text: Option<&str>, plain: bool) {
         if let Some(frame) = self.edit_target().filter(|f| self.caret_in(*f).is_some()) {
             if let Some(t) = os_text.filter(|t| !t.is_empty()) {
                 let t = t.replace("\r\n", "\n");
-                self.type_at_caret(frame, &t);
+                match self.formatted(&t).filter(|_| !plain) {
+                    Some(runs) => self.paste_runs(frame, runs),
+                    None => self.type_at_caret(frame, &t),
+                }
             }
             return;
         }
@@ -74,7 +152,17 @@ impl NewpubApp {
             .act(Command::AddTextFrame { page, master: None, rect, columns: None, gutter: None })
             .and_then(|o| o.created.first().copied())
         {
-            self.act(Command::InsertText { target: id, at: None, text: text.replace("\r\n", "\n"), attrs: None });
+            let text = text.replace("\r\n", "\n");
+            match self.formatted(&text).filter(|_| !plain) {
+                Some(runs) => {
+                    self.place_caret(id, 0, false);
+                    self.paste_runs(id, runs);
+                    self.end_text_edit();
+                }
+                None => {
+                    self.act(Command::InsertText { target: id, at: None, text, attrs: None });
+                }
+            }
             self.selection = vec![id];
         }
     }
@@ -141,7 +229,16 @@ impl NewpubApp {
             close = true;
         }
         if small_button(ui, ic::CLIPBOARD, "Paste", false, true).clicked() {
-            self.paste(None);
+            // Objects copied here are the session's; anything else is the system's to hand over.
+            if editing || self.clip_objects.is_none() {
+                self.request_paste(&ctx, false)
+            } else {
+                self.paste(None, false)
+            }
+            close = true;
+        }
+        if editing && small_button(ui, ic::CLIPBOARD_TEXT, "Paste as Plain Text", false, true).clicked() {
+            self.request_paste(&ctx, true);
             close = true;
         }
         // The Text flow entries of the one selected text box (UI-30): the right-click handler has already made

@@ -64,11 +64,13 @@ pub(crate) struct TextSummary {
     pub(crate) color: Agg<Color>,
     pub(crate) baseline: Agg<Baseline>,
     pub(crate) caps: Agg<Caps>,
+    /// Letter spacing in 1/1000 em.
+    pub(crate) tracking: Agg<f64>,
 }
 
 impl TextSummary {
     /// The formatting of `start..end` (`None` meaning the start or the end of the story, as `FormatChars` reads
-    /// them). An empty range describes the char at its position. Folds once per attribute span and paragraph
+    /// them). An empty range describes what is typed at its position. Folds once per attribute span and paragraph
     /// style, never per char.
     pub(crate) fn of(doc: &core::Document, story: &Story, start: Option<usize>, end: Option<usize>) -> Self {
         let len = story.len();
@@ -77,7 +79,7 @@ impl TextSummary {
         let mut pieces: Vec<ResolvedChar> = vec![];
         if a >= b {
             if let Some(para) = story.paras.get(story.para_index_at(a)) {
-                pieces.push(doc.resolve_char(para, &story.span_attrs_at(a)));
+                pieces.push(doc.resolve_char(para, &story.typing_attrs_at(a)));
             }
         } else {
             let paras = para_spans(story);
@@ -110,19 +112,24 @@ impl TextSummary {
         if pieces.is_empty() {
             pieces.push(ResolvedChar::from_attrs(&CharAttrs::default()));
         }
+        Self::from_pieces(&pieces)
+    }
+
+    fn from_pieces(pieces: &[ResolvedChar]) -> Self {
         fn agg<T: PartialEq>(pieces: &[ResolvedChar], f: impl Fn(&ResolvedChar) -> T) -> Agg<T> {
             Agg::of(pieces.iter().map(f)).unwrap_or(Agg::Mixed)
         }
         TextSummary {
-            font: agg(&pieces, |c| c.font.clone()),
-            size: agg(&pieces, |c| c.size),
-            bold: agg(&pieces, |c| c.bold),
-            italic: agg(&pieces, |c| c.italic),
-            underline: agg(&pieces, |c| c.underline),
-            strike: agg(&pieces, |c| c.strike),
-            color: agg(&pieces, |c| c.color.clone()),
-            baseline: agg(&pieces, |c| c.baseline),
-            caps: agg(&pieces, |c| c.caps),
+            font: agg(pieces, |c| c.font.clone()),
+            size: agg(pieces, |c| c.size),
+            bold: agg(pieces, |c| c.bold),
+            italic: agg(pieces, |c| c.italic),
+            underline: agg(pieces, |c| c.underline),
+            strike: agg(pieces, |c| c.strike),
+            color: agg(pieces, |c| c.color.clone()),
+            baseline: agg(pieces, |c| c.baseline),
+            caps: agg(pieces, |c| c.caps),
+            tracking: agg(pieces, |c| c.tracking),
         }
     }
 
@@ -137,6 +144,7 @@ impl TextSummary {
             || self.color.is_mixed()
             || self.baseline.is_mixed()
             || self.caps.is_mixed()
+            || self.tracking.is_mixed()
     }
 
     /// Whether `toggle`'s button is pressed: its value holds everywhere.
@@ -149,6 +157,7 @@ impl TextSummary {
             CharToggle::Superscript => self.baseline.is(&Baseline::Superscript),
             CharToggle::Subscript => self.baseline.is(&Baseline::Subscript),
             CharToggle::SmallCaps => self.caps.is(&Caps::SmallCaps),
+            CharToggle::AllCaps => self.caps.is(&Caps::AllCaps),
         }
     }
 
@@ -164,6 +173,7 @@ impl TextSummary {
             CharToggle::Superscript => p.baseline = Some(if on { Baseline::Superscript } else { Baseline::Normal }),
             CharToggle::Subscript => p.baseline = Some(if on { Baseline::Subscript } else { Baseline::Normal }),
             CharToggle::SmallCaps => p.caps = Some(if on { Caps::SmallCaps } else { Caps::Normal }),
+            CharToggle::AllCaps => p.caps = Some(if on { Caps::AllCaps } else { Caps::Normal }),
         }
         p
     }
@@ -185,6 +195,7 @@ pub(crate) enum CharToggle {
     Superscript,
     Subscript,
     SmallCaps,
+    AllCaps,
 }
 
 /// The kind of list a paragraph is in, without its bullet, format or indent.
@@ -277,6 +288,11 @@ impl NewpubApp {
         let doc = self.session.doc();
         let story = doc.story(self.story_id(frame)?).ok()?;
         let (start, end) = self.text_target_range(frame);
+        if let Some(attrs) = self.pending_format()
+            && let Some(para) = start.and_then(|at| story.paras.get(story.para_index_at(at)))
+        {
+            return Some((TextSummary::from_pieces(&[doc.resolve_char(para, attrs)]), start, end));
+        }
         Some((TextSummary::of(doc, story, start, end), start, end))
     }
 
@@ -291,10 +307,44 @@ impl NewpubApp {
     /// A click on a Text card button or its shortcut: on for the whole range unless it is on everywhere, then off.
     /// `frame` may be a text box, a shape or a story; the command targets the story. One command, so one undo step.
     pub(crate) fn toggle_char(&mut self, frame: Id, toggle: CharToggle) {
+        let Some((summary, ..)) = self.text_summary(frame) else { return };
+        self.format_text(frame, summary.patch_for(toggle), None);
+    }
+
+    /// The formatting chosen at the caret for the next typed text, while the caret has not moved since.
+    pub(crate) fn pending_format(&self) -> Option<&CharAttrs> {
+        self.typing.as_ref().filter(|(c, _)| self.caret == Some(*c)).map(|(_, a)| a)
+    }
+
+    /// Applies `patch` to the selected text, or to the whole story when its box is selected but not edited. With
+    /// a caret and nothing selected no text changes: the formatting is what is typed there next. `key` makes the
+    /// edits of one field one undo step.
+    pub(crate) fn format_text(&mut self, frame: Id, patch: CharAttrs, key: Option<String>) {
         let Some(target) = self.story_id(frame) else { return };
-        let Some((summary, start, end)) = self.text_summary(frame) else { return };
-        let attrs = summary.patch_for(toggle);
-        self.act(Command::FormatChars { target, start, end, attrs });
+        if let Some(c) = self.caret_in(frame).filter(|c| !c.has_selection()) {
+            let doc = self.session.doc();
+            let here = || doc.story(target).map(|s| s.typing_attrs_at(c.pos)).unwrap_or_default();
+            let mut attrs = self.pending_format().cloned().unwrap_or_else(here);
+            attrs.overlay(&patch);
+            self.typing = Some((c, attrs));
+            return;
+        }
+        let (start, end) = self.text_target_range(frame);
+        let cmd = Command::FormatChars { target, start, end, attrs: patch };
+        match key {
+            Some(key) => self.act_run(key, cmd),
+            None => self.act(cmd),
+        };
+    }
+
+    /// Clear Formatting: takes the character formatting off the text `format_text` would change.
+    pub(crate) fn clear_text_format(&mut self, frame: Id) {
+        if let Some(c) = self.caret_in(frame).filter(|c| !c.has_selection()) {
+            self.typing = Some((c, CharAttrs::default()));
+            return;
+        }
+        let (start, end) = self.text_target_range(frame);
+        self.act(Command::ClearCharFormat { target: frame, start, end });
     }
 
     /// `text_format` of the `view` query: what the Text and Paragraph cards show, `null` for a mixed value (`style`
@@ -317,6 +367,8 @@ impl NewpubApp {
             "superscript": t.baseline.get().map(|b| *b == Baseline::Superscript),
             "subscript": t.baseline.get().map(|b| *b == Baseline::Subscript),
             "small_caps": t.caps.get().map(|c| *c == Caps::SmallCaps),
+            "all_caps": t.caps.get().map(|c| *c == Caps::AllCaps),
+            "letter_spacing": t.tracking.get().map(|v| v / 10.0),
             "mixed_text": t.any_mixed(),
             "style": p.style.get().map(|name| name.clone().unwrap_or_else(|| "None".into())),
             "align": p.align.get(),

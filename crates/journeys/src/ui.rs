@@ -171,6 +171,9 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
         "paste" => {
             // The OS clipboard delivering text (Cmd+V with text on the system clipboard).
             let text = args.get("text").and_then(|v| v.as_str()).ok_or_else(|| anyhow!("paste needs text"))?;
+            // `html`: the same text as HTML, as a word processor or browser puts both on the clipboard.
+            let html = args.get("html").and_then(|v| v.as_str()).map(String::from);
+            h.state_mut().clipboard_html = Some(Box::new(move || html.clone()));
             h.event(egui::Event::Paste(text.to_string()));
             settle(h);
         }

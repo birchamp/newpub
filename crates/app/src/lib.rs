@@ -12,6 +12,7 @@ mod format_state;
 mod freeform;
 mod guard;
 mod guides_ui;
+mod html_paste;
 mod icons;
 mod inspector;
 mod pages;
@@ -24,6 +25,7 @@ mod recovery;
 mod rotate_ui;
 mod snap_ui;
 pub use recent::config_dir;
+mod sheets;
 mod shell;
 mod styles_ui;
 mod table_ui;
@@ -82,6 +84,8 @@ pub enum Dialog {
         path: String,
         crop_marks: bool,
         booklet: bool,
+        /// Index into `sheets::choices`.
+        sheet: usize,
     },
     Save {
         path: String,
@@ -108,6 +112,9 @@ pub enum Dialog {
     /// The export dialog for every format (files.rs).
     Export(files::ExportState),
 }
+
+/// How far from its middle a line or a thin object can be clicked, screen points.
+const THIN_HIT: f64 = 6.0;
 
 pub const PRESETS: [(&str, &str, &str); 4] =
     [("Letter", "8.5in", "11in"), ("A4", "210mm", "297mm"), ("A5", "148mm", "210mm"), ("Custom", "", "")];
@@ -212,6 +219,26 @@ pub struct NewpubApp {
     pub(crate) checker_ui: checker::CheckerUi,
     /// A connected agent (`newpub --agent`).
     agent: Option<agent::Live>,
+    pub(crate) agent_guard: agent::Guard,
+    /// Formatting chosen at a caret for the text typed there next (`format_state::format_text`).
+    pub(crate) typing: Option<(text_edit::Caret, core::CharAttrs)>,
+    /// Smart quotes and dashes while typing (Review > Smart Quotes).
+    pub(crate) smart_typing: bool,
+    /// Text last copied in this window with its formatting, used while the OS clipboard still holds that text.
+    pub(crate) clip_text: Option<clipboard::RichText>,
+    /// Reads the OS clipboard's HTML (set by the desktop program; journeys supply their own).
+    pub clipboard_html: Option<Box<dyn FnMut() -> Option<String>>>,
+    /// "Paste as Plain Text" was picked: the paste the system answers with keeps no formatting.
+    pub(crate) paste_plain: bool,
+    /// Folder file dialogs start in and bare file names go to. The desktop program starts with the last one used,
+    /// or Documents; `None` (journeys, agent mode) is the session's folder.
+    pub(crate) save_dir: Option<std::path::PathBuf>,
+    /// The existing file the open dialog asks about replacing.
+    pub(crate) replacing: Option<String>,
+    /// A path chosen in the system's own save window, which has already asked about replacing it.
+    pub(crate) replace_ok: Option<String>,
+    /// The file last written by a dialog, with the status text that says so ("Show in Folder" goes with it).
+    pub(crate) wrote: Option<(String, std::path::PathBuf)>,
 }
 
 /// Text buffers of the object and format panels.
@@ -297,6 +324,16 @@ impl NewpubApp {
             themed: false,
             insert_ui: Default::default(),
             agent: None,
+            agent_guard: Default::default(),
+            typing: None,
+            smart_typing: true,
+            clip_text: None,
+            clipboard_html: None,
+            paste_plain: false,
+            save_dir: None,
+            replacing: None,
+            replace_ok: None,
+            wrote: None,
             styles_ui: Default::default(),
             design_ui: Default::default(),
             mailings_ui: Default::default(),
@@ -309,6 +346,7 @@ impl NewpubApp {
     /// journeys stay in memory).
     pub fn with_persistent_recent(mut self) -> NewpubApp {
         self.recent = recent::Recent::persistent();
+        self.smart_typing = self.recent.setting("smart-typing").as_deref() != Some("off");
         // A publication opened before the app started (a file on the command line) counts as recent too.
         self.remember_recent();
         self
@@ -340,6 +378,12 @@ impl NewpubApp {
             self.dialog = Dialog::None;
         }
         true
+    }
+    /// File dialogs start in the folder last saved to, or Documents (the desktop program).
+    pub fn with_save_folder(mut self) -> NewpubApp {
+        let last = self.recent.setting("save-folder").map(std::path::PathBuf::from).filter(|d| d.is_dir());
+        self.save_dir = last.or_else(dirs::document_dir).filter(|d| d.is_dir()).or_else(dirs::home_dir);
+        self
     }
 
     /// Keeps the user's own templates ("My templates") in `dir`.
@@ -433,8 +477,12 @@ impl NewpubApp {
 
     /// Runs an action and reports errors in the status bar.
     pub fn act(&mut self, a: impl Into<Action>) -> Option<newpub_engine::Outcome> {
+        let before = self.session.revision();
         match self.session.run(&a.into()) {
             Ok(o) => {
+                // Every action here is the person's own (an agent's go to the session directly).
+                self.agent_guard.person_work =
+                    self.session.dirty && (self.agent_guard.person_work || self.session.revision() != before);
                 self.sync_after_change();
                 Some(o)
             }
@@ -589,7 +637,8 @@ impl NewpubApp {
             }
             return;
         }
-        if typing_in_widget {
+        // An open list or menu has the keyboard: nothing typed for it may reach the document.
+        if typing_in_widget || egui::Popup::is_any_open(ctx) {
             return;
         }
         let editing = self.edit_target().filter(|f| self.caret_in(*f).is_some());
@@ -597,7 +646,11 @@ impl NewpubApp {
             match e {
                 egui::Event::Copy => self.copy(ctx, false),
                 egui::Event::Cut => self.copy(ctx, true),
-                egui::Event::Paste(text) if !dialog_open => self.paste(Some(text)),
+                egui::Event::Paste(text) if !dialog_open => {
+                    let plain = ctx.input(|i| i.modifiers.command && i.modifiers.shift);
+                    self.paste(Some(text), plain || self.paste_plain);
+                    self.paste_plain = false;
+                }
                 _ => {}
             }
             let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { continue };
@@ -610,7 +663,7 @@ impl NewpubApp {
                     Key::Y | Key::Z => {
                         self.act(SessionAction::Redo);
                     }
-                    Key::P => self.dialog = Dialog::Print(print::PrintState::new()),
+                    Key::P => self.dialog = Dialog::Print(print::PrintState::new(self)),
                     Key::E => self.open_export_pdf(),
                     Key::F => self.open_find(),
                     Key::S => self.open_save(),
@@ -620,7 +673,7 @@ impl NewpubApp {
                     Key::A => self.select_all(),
                     Key::C => self.copy(ctx, false),
                     Key::X => self.copy(ctx, true),
-                    Key::V => self.paste(None),
+                    Key::V => self.paste(None, m.shift),
                     Key::D => self.duplicate_selection(),
                     Key::G if m.shift => self.ungroup_selection(),
                     Key::G => self.group_selection(),
@@ -694,7 +747,7 @@ impl NewpubApp {
         let Some(frame) = self.edit_target() else { return };
         for e in events {
             match e {
-                egui::Event::Text(t) => self.type_at_caret(frame, &t),
+                egui::Event::Text(t) => self.key_text(frame, &t),
                 egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } => {
                     let text = if modifiers.shift { "\u{2028}" } else { "\n" };
                     self.type_at_caret(frame, text);
@@ -799,7 +852,7 @@ impl NewpubApp {
         self.freeform_overlay(ui, area);
     }
 
-    /// Margin guides, frame boundaries and empty-frame placeholders of the current page (the overflow badges are
+    /// Margin and grid guides, frame boundaries and empty-frame placeholders of the current page (the overflow badges are
     /// widgets in `flow_ui::badge_overlay`).
     fn draw_guides(&mut self, painter: &egui::Painter) {
         let doc = self.session.doc();
@@ -809,6 +862,16 @@ impl NewpubApp {
         let z = self.page_to_screen(w - r, h - b);
         let guide = Color32::from_rgba_unmultiplied(200, 90, 170, 110);
         dashed_rect(painter, ERect::from_min_max(a, z), Stroke::new(1.0, guide), 4.0);
+        let (xs, ys) = self.session.grid_lines(self.page);
+        let grid = Stroke::new(1.0, Color32::from_rgba_unmultiplied(70, 130, 220, 130));
+        for x in xs {
+            let ends = [self.page_to_screen(x, t), self.page_to_screen(x, h - b)];
+            painter.extend(egui::Shape::dashed_line(&ends, grid, 4.0, 4.0));
+        }
+        for y in ys {
+            let ends = [self.page_to_screen(l, y), self.page_to_screen(w - r, y)];
+            painter.extend(egui::Shape::dashed_line(&ends, grid, 4.0, 4.0));
+        }
         let Some(page) = doc.pages.get(self.page) else { return };
         for id in &page.objects {
             let Some(o) = doc.objects.get(id) else { continue };
@@ -883,17 +946,35 @@ impl NewpubApp {
         }
     }
 
-    /// Topmost object on the current page under a document point.
+    /// Topmost object shown on the current page under a document point.
     fn hit(&self, x: f64, y: f64) -> Option<Id> {
         let doc = self.session.doc();
         let page = doc.pages.get(self.page)?;
+        // A line, or any object thinner than this, is caught a few screen pixels to either side of it.
+        let slack = THIN_HIT / f64::from(self.zoom.max(0.01));
         page.objects.iter().rev().copied().find(|id| {
             // A rotated object is hit where it is drawn: the point is taken into the object's own frame.
             doc.objects.get(id).is_some_and(|o| {
                 let (lx, ly) = rotate_ui::local_point(o, x, y);
-                o.rect.contains(lx, ly)
+                let (px, py) = ((slack - o.rect.w / 2.0).max(0.0), (slack - o.rect.h / 2.0).max(0.0));
+                let r = Rect::new(o.rect.x - px, o.rect.y - py, o.rect.w + 2.0 * px, o.rect.h + 2.0 * py);
+                self.is_shown(o) && r.contains(lx, ly)
             })
         })
+    }
+
+    /// Whether an object is drawn: neither hidden itself nor on a hidden layer.
+    pub(crate) fn is_shown(&self, o: &core::Object) -> bool {
+        !o.hidden && self.layer_of(o).is_none_or(|l| l.visible)
+    }
+
+    /// Whether an object may not be changed: its own lock or its layer's.
+    pub(crate) fn is_locked(&self, o: &core::Object) -> bool {
+        o.locked || self.layer_of(o).is_some_and(|l| l.locked)
+    }
+
+    fn layer_of(&self, o: &core::Object) -> Option<&core::Layer> {
+        o.layer.and_then(|l| self.session.doc().layers.iter().find(|x| x.id == l))
     }
 
     /// Resize handle (0 TL, 1 TR, 2 BL, 3 BR, 4 top, 5 bottom, 6 left, 7 right) of a selected object under a
@@ -1248,19 +1329,15 @@ impl NewpubApp {
         let m = Rect::new(x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs());
         let doc = self.session.doc();
         let Some(page) = doc.pages.get(self.page) else { return };
-        let layer = |o: &core::Object| o.layer.and_then(|l| doc.layers.iter().find(|x| x.id == l));
-        let shown = |o: &core::Object| !o.hidden && layer(o).is_none_or(|l| l.visible);
-        let locked = |o: &core::Object| o.locked || layer(o).is_some_and(|l| l.locked);
         let inside = |r: &Rect| r.x >= m.x && r.y >= m.y && r.right() <= m.right() && r.bottom() <= m.bottom();
-        // Page order (back to front), the order Select All gives too.
-        self.selection = page
-            .objects
-            .iter()
-            .copied()
-            .filter(|id| {
-                keep.contains(id) || doc.objects.get(id).is_some_and(|o| shown(o) && !locked(o) && inside(&o.rect))
-            })
-            .collect();
+        // What was selected keeps its order (its first object is the one the Format panel shows); what the sweep
+        // adds follows in page order (back to front), the order Select All gives too.
+        let taken = |id: &Id| {
+            let free = |o: &core::Object| self.is_shown(o) && !self.is_locked(o) && inside(&o.rect);
+            !keep.contains(id) && doc.objects.get(id).is_some_and(free)
+        };
+        let swept = page.objects.iter().copied().filter(taken);
+        self.selection = keep.iter().copied().chain(swept).collect();
     }
 
     /// Creates the current tool's object between two corners in page points: `(x0, y0)` where the drag began and

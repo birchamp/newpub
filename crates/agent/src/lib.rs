@@ -10,6 +10,7 @@
 //! implements `Host` on itself to keep its view in step and to protect the person's unsaved work.
 
 use std::io::{BufRead, Write};
+use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 
 use anyhow::{Result, anyhow, bail};
@@ -44,9 +45,56 @@ pub const REPLACING: &[&str] = &[
 /// Actions that steer the undo history themselves, so a batch (one undo group) cannot contain them.
 const HISTORY: &[&str] = &["begin_group", "end_group", "undo", "redo"];
 
+/// A file or folder an action writes, by its `cmd` name and fields.
+fn written<'a>(name: &str, args: &'a Value) -> Option<&'a str> {
+    let key = match name {
+        "save" | "save_template" | "export_html" | "merge_to_pdf" => "path",
+        "pack_and_go" => "dir",
+        n if n.starts_with("export_") => "path",
+        _ => return None,
+    };
+    args.get(key).and_then(Value::as_str)
+}
+
+/// Agents overwrite files only on purpose: an action that would replace an existing file (other than the
+/// publication that is open) needs `overwrite: true`.
+fn check_overwrite(host: &mut dyn Host, name: &str, args: &Value, overwrite: bool) -> Result<()> {
+    let Some(path) = written(name, args).filter(|_| !overwrite) else { return Ok(()) };
+    let s = host.session();
+    let full = s.base_dir.join(path);
+    let same =
+        |a: &Path, b: &Path| a == b || a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+    let own = name == "save" && s.path.as_deref().is_some_and(|p| same(p, &full));
+    let taken = match std::fs::read_dir(&full) {
+        Ok(mut d) => d.next().is_some(),
+        Err(_) => full.exists(),
+    };
+    if taken && !own {
+        bail!("{} already exists; choose another name, or pass \"overwrite\": true to replace it", full.display());
+    }
+    Ok(())
+}
+
+/// The checks every action passes before it runs: the host's own rules, then the overwrite rule.
+fn vet(host: &mut dyn Host, name: &str, args: &Value, overwrite: bool) -> Result<()> {
+    host.before_action(name, args)?;
+    check_overwrite(host, name, args, overwrite)
+}
+
+fn overwrite_arg(args: &Map<String, Value>) -> bool {
+    args.get("overwrite").and_then(Value::as_bool).unwrap_or(false)
+}
+
 /// What the tools act on: the headless server's session, or the running app.
 pub trait Host {
     fn session(&mut self) -> &mut Session;
+    /// Called with every action and query before it runs (its `cmd` name and fields). The app refuses what would work
+    /// against the person at the window: files outside the folders the agent may use, or AutoRecover changes.
+    fn before_action(&mut self, _name: &str, _args: &Value) -> Result<()> {
+        Ok(())
+    }
+    /// Called after the publication was saved (the app adds it to Recent Files).
+    fn after_save(&mut self) {}
     /// Called before an action replaces the publication (`new_document`, `open`, …). The app refuses while the
     /// person has unsaved changes.
     fn before_replace(&mut self) -> Result<()> {
@@ -153,7 +201,8 @@ pub fn tools() -> Vec<Value> {
                 unsaved changes.",
             "inputSchema": obj(json!({
                 "action": {"type": "string", "description": "The action name (the `cmd` tag)."},
-                "args": {"type": "object", "description": "The action's fields."}
+                "args": {"type": "object", "description": "The action's fields."},
+                "overwrite": {"type": "boolean", "description": "Allow replacing a file that already exists (default false)."}
             }), &["action"]),
         }),
         json!({
@@ -166,7 +215,8 @@ pub fn tools() -> Vec<Value> {
             "inputSchema": obj(json!({
                 "actions": {"type": "array", "items": {"type": "object", "properties": {
                     "action": {"type": "string"}, "args": {"type": "object"}}, "required": ["action"]}},
-                "undo_group": {"type": "boolean", "description": "Group into one undo step (default true)."}
+                "undo_group": {"type": "boolean", "description": "Group into one undo step (default true)."},
+                "overwrite": {"type": "boolean", "description": "Allow replacing a file that already exists (default false)."}
             }), &["actions"]),
         }),
         json!({
@@ -213,7 +263,8 @@ pub fn tools() -> Vec<Value> {
         json!({
             "name": "newpub_save",
             "description": "Save the publication as .newspub. Without `path`, saves to the file it was opened from.",
-            "inputSchema": obj(json!({"path": {"type": "string"}}), &[]),
+            "inputSchema": obj(json!({"path": {"type": "string"},
+                "overwrite": {"type": "boolean", "description": "Allow replacing a file that already exists (default false)."}}), &[]),
         }),
         json!({
             "name": "newpub_export_pdf",
@@ -227,7 +278,8 @@ pub fn tools() -> Vec<Value> {
                 "pages": {"type": "array", "items": {"type": "integer", "minimum": 0}},
                 "booklet": {"type": "boolean"},
                 "bleed": {"type": "boolean"},
-                "crop_marks": {"type": "boolean"}
+                "crop_marks": {"type": "boolean"},
+                "overwrite": {"type": "boolean", "description": "Allow replacing a file that already exists (default false)."}
             }), &["path"]),
         }),
     ]
@@ -261,7 +313,13 @@ fn call(host: &mut dyn Host, name: &str, args: &Value) -> Result<ToolResult> {
         "newpub_status" => Ok(ToolResult::data("Publication status", status(host.session()))),
         "newpub_action" => {
             let name = str_arg(&args, "action")?;
-            let a = to_action(name, args.get("args").unwrap_or(&Value::Null))?;
+            // A group left open would record no history and refuse the person's Undo.
+            if matches!(name, "begin_group" | "end_group") {
+                bail!("{name}: use newpub_actions, which runs a list of actions as one undo step");
+            }
+            let fields = args.get("args").unwrap_or(&Value::Null);
+            let a = to_action(name, fields)?;
+            vet(host, name, fields, overwrite_arg(&args))?;
             let replacing = REPLACING.contains(&name);
             if replacing {
                 host.before_replace()?;
@@ -269,6 +327,9 @@ fn call(host: &mut dyn Host, name: &str, args: &Value) -> Result<ToolResult> {
             let out = host.session().run(&a).map_err(|e| anyhow!("{e}\n(newpub_reference search: \"{name}\")"))?;
             if replacing {
                 host.after_replace();
+            }
+            if name == "save" {
+                host.after_save();
             }
             host.after_actions(&format!("Agent: {name}"));
             let created: Vec<Id> = out.created;
@@ -287,6 +348,7 @@ fn call(host: &mut dyn Host, name: &str, args: &Value) -> Result<ToolResult> {
                 Some(Value::Null) | None => Map::new(),
                 Some(other) => bail!("args must be an object, got {other}"),
             };
+            host.before_action(name, &Value::Object(q.clone()))?;
             q.insert("q".into(), Value::String(name.into()));
             let q: Query = serde_json::from_value(Value::Object(q))
                 .map_err(|e| anyhow!("{e}\n(newpub_reference search: \"{name}\")"))?;
@@ -323,11 +385,9 @@ fn call(host: &mut dyn Host, name: &str, args: &Value) -> Result<ToolResult> {
         }
         "newpub_open" => {
             let path = str_arg(&args, "path")?.to_string();
-            let a = if path.to_ascii_lowercase().ends_with(".pub") {
-                SessionAction::ImportPub { path: path.clone() }
-            } else {
-                SessionAction::Open { path: path.clone() }
-            };
+            // Open imports a .pub too, and names it after the file when it has no title.
+            let a = SessionAction::Open { path: path.clone() };
+            vet(host, "open", &json!({"path": path}), false)?;
             host.before_replace()?;
             host.session().run(&a.into()).map_err(|e| anyhow!("{e}"))?;
             host.after_replace();
@@ -344,7 +404,9 @@ fn call(host: &mut dyn Host, name: &str, args: &Value) -> Result<ToolResult> {
                     .map(|p| p.to_string_lossy().to_string())
                     .ok_or_else(|| anyhow!("the publication has no file yet: give a path"))?,
             };
-            s.run(&SessionAction::Save { path: path.clone() }.into()).map_err(|e| anyhow!("{e}"))?;
+            vet(host, "save", &json!({"path": path}), overwrite_arg(&args))?;
+            host.session().run(&SessionAction::Save { path: path.clone() }.into()).map_err(|e| anyhow!("{e}"))?;
+            host.after_save();
             host.after_actions(&format!("Agent: saved {path}"));
             Ok(ToolResult::data(format!("Saved {path}"), json!({"ok": true, "path": path})))
         }
@@ -367,6 +429,7 @@ fn call(host: &mut dyn Host, name: &str, args: &Value) -> Result<ToolResult> {
             }
             let a: Action =
                 serde_json::from_value(json!({"cmd": "export_pdf", "path": path, "options": Value::Object(options)}))?;
+            vet(host, "export_pdf", &json!({"path": path}), overwrite_arg(&args))?;
             host.session().run(&a).map_err(|e| anyhow!("{e}"))?;
             host.after_actions(&format!("Agent: exported {path}"));
             Ok(ToolResult::data(format!("Exported {path}"), json!({"ok": true, "path": path})))
@@ -427,6 +490,11 @@ fn actions(host: &mut dyn Host, args: &Map<String, Value>) -> Result<ToolResult>
             Ok((name.to_string(), to_action(name, item.get("args").unwrap_or(&Value::Null))?))
         })
         .collect::<Result<_>>()?;
+    let overwrite = overwrite_arg(args);
+    for (item, (i, (name, _))) in list.iter().zip(parsed.iter().enumerate()) {
+        vet(host, name, item.get("args").unwrap_or(&Value::Null), overwrite)
+            .map_err(|e| anyhow!("actions[{i}] {name}: {e:#}"))?;
+    }
     if parsed.iter().any(|(n, _)| REPLACING.contains(&n.as_str())) {
         host.before_replace()?;
     }
@@ -436,12 +504,13 @@ fn actions(host: &mut dyn Host, args: &Map<String, Value>) -> Result<ToolResult>
     }
     let mut results = Vec::new();
     let mut failure = None;
-    let mut replaced = false;
+    let (mut replaced, mut saved) = (false, false);
     for (i, (name, a)) in parsed.iter().enumerate() {
         match s.run(a) {
             Ok(out) => {
                 results.push(json!({"action": name, "created": out.created}));
                 replaced |= REPLACING.contains(&name.as_str());
+                saved |= name == "save";
             }
             Err(e) => {
                 failure = Some(format!("actions[{i}] {name}: {e}"));
@@ -454,6 +523,9 @@ fn actions(host: &mut dyn Host, args: &Map<String, Value>) -> Result<ToolResult>
     }
     if replaced {
         host.after_replace();
+    }
+    if saved {
+        host.after_save();
     }
     host.after_actions(&format!("Agent: {} actions", results.len()));
     let value = json!({"ok": failure.is_none(), "ran": results.len(), "results": results, "error": failure});
@@ -503,7 +575,9 @@ fn reference(args: &Map<String, Value>) -> ToolResult {
     let (intro, rest) = entries.split_first().unwrap_or((&"", &[]));
     if args.get("names_only").and_then(|n| n.as_bool()).unwrap_or(false) {
         let mut out = String::new();
-        for e in rest {
+        // The Types appendix has headings too, but its entries are not callable names.
+        let callable = REFERENCE.split("\n## Types").next().unwrap_or(REFERENCE);
+        for e in callable.split("\n### ").skip(1) {
             if let Some(name) = e.split('`').nth(1) {
                 out.push_str(name);
                 out.push('\n');
@@ -635,9 +709,27 @@ fn describe(doc: &Document, layout: &DocLayout, ids: &[Id], overflowing: &mut Ve
 
 /// Handles one JSON-RPC message (or a batch of them). Notifications get `None`; requests get a response.
 pub fn handle(host: &mut dyn Host, msg: &Value) -> Option<Value> {
+    let invalid = |m: &str| {
+        Some(
+            json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": format!("invalid request: {m}")}}),
+        )
+    };
     if let Value::Array(batch) = msg {
+        if batch.is_empty() {
+            return invalid("an empty batch");
+        }
         let replies: Vec<Value> = batch.iter().filter_map(|m| handle(host, m)).collect();
         return if replies.is_empty() { None } else { Some(Value::Array(replies)) };
+    }
+    if msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return invalid("\"jsonrpc\" must be \"2.0\"");
+    }
+    if msg.get("id").is_some_and(|id| !(id.is_string() || id.is_number())) {
+        return invalid("\"id\" must be a string or a number");
+    }
+    // Without an id it is a notification: nothing runs and nothing is answered (MCP's own carry no work here).
+    if msg.get("id").is_none() && msg.get("method").is_some_and(Value::is_string) {
+        return None;
     }
     let id = msg.get("id").cloned();
     let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
@@ -686,7 +778,6 @@ pub fn handle(host: &mut dyn Host, msg: &Value) -> Option<Value> {
         "prompts/list" => reply(json!({"prompts": []})),
         m if m.starts_with("notifications/") => None,
         "" => error(-32600, "message has no method".into()),
-        _ if id.is_none() => None, // an unknown notification: nothing to answer
         other => error(-32601, format!("method not found: {other}")),
     }
 }

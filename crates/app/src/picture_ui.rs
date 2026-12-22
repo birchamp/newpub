@@ -21,10 +21,7 @@ impl NewpubApp {
         let doc = self.session.doc();
         let on_page = doc.pages.get(self.page).is_some_and(|p| p.objects.contains(&id));
         let Some(o) = doc.objects.get(&id) else { return false };
-        let layer = o.layer.and_then(|l| doc.layers.iter().find(|x| x.id == l));
-        let shown = !o.hidden && layer.is_none_or(|l| l.visible);
-        let locked = o.locked || layer.is_some_and(|l| l.locked);
-        on_page && shown && !locked && matches!(o.kind, ObjectKind::Image(_))
+        on_page && self.is_shown(o) && !self.is_locked(o) && matches!(o.kind, ObjectKind::Image(_))
     }
 
     /// Whether `id` is an empty picture frame (a placeholder) that can take a picture.

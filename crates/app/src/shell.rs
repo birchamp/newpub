@@ -32,17 +32,21 @@ impl RibbonTab {
 impl NewpubApp {
     /// Opens the Save dialog with the current file name.
     pub(crate) fn open_save(&mut self) {
-        let path = self
-            .session
-            .path
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|| "publication.npub".into());
+        let own = self.session.path.as_ref().map(|p| p.to_string_lossy().to_string());
+        let path = match own {
+            Some(mut path) => {
+                self.go_to_folder(&mut path);
+                path
+            }
+            None => self.suggested_path("", "npub"),
+        };
         self.dialog = Dialog::Save { path };
     }
 
     pub(crate) fn open_export_pdf(&mut self) {
-        self.dialog = Dialog::ExportPdf { path: "publication.pdf".into(), crop_marks: false, booklet: false };
+        let sheet = crate::sheets::default_choice(self.session.doc());
+        let path = self.suggested_path("", "pdf");
+        self.dialog = Dialog::ExportPdf { path, crop_marks: false, booklet: false, sheet };
     }
 
     /// Document name shown in the header.
@@ -105,11 +109,11 @@ impl NewpubApp {
                 }
                 ui.add_space(4.0);
                 if widgets::header_pill(ui, ic::EXPORT, "Export As", false).clicked() {
-                    self.dialog = Dialog::Export(crate::files::ExportState::default());
+                    self.open_export();
                 }
                 ui.add_space(4.0);
                 if widgets::header_pill(ui, ic::PRINTER, "Print", false).clicked() {
-                    self.dialog = Dialog::Print(print::PrintState::new());
+                    self.dialog = Dialog::Print(print::PrintState::new(self));
                 }
             });
         });
@@ -294,6 +298,7 @@ impl NewpubApp {
                 let (icon, color) = if err { (ic::WARNING_CIRCLE, p.danger) } else { (ic::CHECK_CIRCLE, p.success) };
                 ui.label(egui::RichText::new(icon).font(theme::icon_font(14.0)).color(color));
                 ui.label(egui::RichText::new(&self.status).size(12.0).color(if err { p.danger } else { p.text_muted }));
+                self.show_in_folder_button(ui);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);

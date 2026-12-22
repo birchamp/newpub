@@ -23,7 +23,7 @@ const MAX_DPI: f64 = 600.0;
 /// `GetDeviceCaps` index COPIES: the number of copies the device can make itself.
 const COPIES_CAP: i32 = 18;
 
-/// Renders one 0-based page index at the given dpi.
+/// Renders one 0-based sheet index at the given dpi.
 pub type RenderFn<'a> = dyn FnMut(usize, f64) -> Result<Pixmap, String> + 'a;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -181,12 +181,24 @@ fn to_bgra(pm: &Pixmap) -> Vec<u8> {
     out
 }
 
-/// Prints the 0-based `pages` (each `copies` times, collated) to `printer` (`None` = system default).
+/// The picture turned a quarter clockwise: 32-bit pixels, `w` by `h`.
+fn turned(bits: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bits.len());
+    for x in 0..w {
+        for y in (0..h).rev() {
+            let i = (y * w + x) * 4;
+            out.extend_from_slice(&bits[i..i + 4]);
+        }
+    }
+    out
+}
+
+/// Prints `sheets` sheets (each `copies` times, collated) to `printer` (`None` = system default).
 pub fn print(
     printer: Option<&str>,
     copies: u32,
     title: &str,
-    pages: &[usize],
+    sheets: usize,
     render: &mut RenderFn,
 ) -> Result<(), String> {
     let name = match printer {
@@ -232,10 +244,15 @@ pub fn print(
         // SAFETY: valid DC.
         unsafe { SetStretchBltMode(hdc, STRETCH_HALFTONE) };
         for _ in 0..repeat {
-            for &page in pages {
-                let pm = render(page, dpi)?;
-                let (w, h) = (pm.width() as i32, pm.height() as i32);
-                let bits = to_bgra(&pm);
+            for sheet in 0..sheets {
+                let pm = render(sheet, dpi)?;
+                let (mut w, mut h) = (pm.width() as i32, pm.height() as i32);
+                let mut bits = to_bgra(&pm);
+                // A sideways sheet on upright paper (or the other way round) is turned, not shrunk to fit.
+                if (w > h) != (paper_w > paper_h) && w != h {
+                    bits = turned(&bits, w as usize, h as usize);
+                    (w, h) = (h, w);
+                }
                 let bmi = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
                         biSize: size_of::<BITMAPINFOHEADER>() as u32,

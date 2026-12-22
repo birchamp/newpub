@@ -36,6 +36,23 @@ impl Caret {
     }
 }
 
+/// The typographic form of what was just typed, the last of `before`: how many chars it replaces, and with what.
+/// A quote opens at the start of a word and closes after one; `--` is a dash, short when it stands between spaces.
+fn smart_typing(before: &[char]) -> Option<(usize, &'static str)> {
+    let back = |n: usize| before.len().checked_sub(n).map(|i| before[i]);
+    let opens = |prev: Option<char>| {
+        prev.is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | '\u{2014}' | '\u{201c}' | '\u{2018}'))
+    };
+    match back(1)? {
+        '"' => Some((1, if opens(back(2)) { "\u{201c}" } else { "\u{201d}" })),
+        '\'' => Some((1, if opens(back(2)) { "\u{2018}" } else { "\u{2019}" })),
+        '-' if back(2) == Some('-') && back(3) != Some('-') => {
+            Some((2, if back(3).is_some_and(char::is_whitespace) { "\u{2013}" } else { "\u{2014}" }))
+        }
+        _ => None,
+    }
+}
+
 /// One laid-out line of a story: the layout entry it belongs to (`key`), the object on the page that shows it
 /// (`object`), and the page position line coordinates are relative to.
 struct StoryLine {
@@ -82,6 +99,10 @@ impl NewpubApp {
         self.story_id(frame).and_then(|s| d.story(s).ok()).map(|s| s.len()).unwrap_or(0)
     }
 
+    pub(crate) fn story_chars(&self, frame: Id) -> Vec<char> {
+        self.story_text_of(frame).chars().collect()
+    }
+
     fn story_text_of(&self, frame: Id) -> String {
         let d = self.session.doc();
         self.story_id(frame).and_then(|s| d.story(s).ok()).map(|s| s.text.clone()).unwrap_or_default()
@@ -104,12 +125,12 @@ impl NewpubApp {
         }
     }
 
-    /// Range of the selected text in the edited story, for formatting commands: `(Some(a), Some(b))` with a
-    /// selection, `(None, None)` (the whole story) without one.
+    /// Range of text the Text card describes: the selection or, empty, the caret while editing (what is typed
+    /// there next); `(None, None)`, the whole story, for a box that is selected but not edited.
     pub(crate) fn text_target_range(&self, frame: Id) -> (Option<usize>, Option<usize>) {
         match self.caret_in(frame) {
-            Some(c) if c.has_selection() => (Some(c.range().start), Some(c.range().end)),
-            _ => (None, None),
+            Some(c) => (Some(c.range().start), Some(c.range().end)),
+            None => (None, None),
         }
     }
 
@@ -290,16 +311,35 @@ impl NewpubApp {
         self.view.editing = Some(holder);
     }
 
+    /// Text typed on the keyboard: as `type_at_caret`, with smart quotes and dashes when they are on. The
+    /// correction is an undo step of its own, so one Undo brings back what was typed.
+    pub(crate) fn key_text(&mut self, frame: Id, text: &str) {
+        if !self.smart_typing || !text.contains(['"', '\'', '-']) {
+            return self.type_at_caret(frame, text);
+        }
+        for ch in text.chars() {
+            self.type_at_caret(frame, ch.encode_utf8(&mut [0; 4]));
+            let (Some(c), Some(target)) = (self.caret_in(frame), self.story_id(frame)) else { continue };
+            let chars = self.story_chars(frame);
+            let Some((n, better)) = smart_typing(&chars[..c.pos]) else { continue };
+            let start = c.pos - n;
+            if self.act(Command::ReplaceText { target, start, end: c.pos, text: better.into() }).is_some() {
+                self.caret = Some(Caret::at(c.frame, start + 1));
+            }
+        }
+    }
+
     /// Types `text` at the caret of `frame`, replacing the selection. Without a caret the text goes at the end.
     pub(crate) fn type_at_caret(&mut self, frame: Id, text: &str) {
         let c = self.caret_in(frame).unwrap_or_else(|| Caret::at(frame, self.story_len_of(frame)));
         let Some(target) = self.story_id(frame) else { return };
         let n = text.chars().count();
         let r = c.range();
+        let attrs = self.pending_format().cloned();
         let ok = if c.has_selection() {
             self.act(Command::ReplaceText { target, start: r.start, end: r.end, text: text.to_string() })
         } else {
-            self.act(SessionAction::TypeText { target, at: Some(r.start), text: text.to_string() })
+            self.act(SessionAction::TypeText { target, at: Some(r.start), text: text.to_string(), attrs })
         };
         if ok.is_some() {
             self.caret = Some(Caret::at(c.frame, r.start + n));
@@ -384,13 +424,36 @@ impl NewpubApp {
             _ => return false,
         };
         let anchor = if m.shift { c.anchor } else { pos };
+        self.typing = None;
         self.caret = Some(Caret { frame: c.frame, pos, anchor, goal_x: goal });
         true
+    }
+
+    /// Where the text that fits no box starts, or the end of the story when everything fits.
+    fn hidden_from(&self, frame: Id, lines: &[StoryLine]) -> usize {
+        lines.iter().map(|l| l.line.char_range.end).max().unwrap_or(0).min(self.story_len_of(frame))
+    }
+
+    /// The line of the caret in text that fits no box: with no layout to go by, up to the next line or paragraph
+    /// break. `None` when the caret is in text that is laid out.
+    fn hidden_line(&self, c: Caret, lines: &[StoryLine], pos: usize) -> Option<Range<usize>> {
+        let from = self.hidden_from(c.frame, lines);
+        let chars = self.story_chars(c.frame);
+        if pos < from || from == chars.len() {
+            return None;
+        }
+        let is_break = |ch: &char| matches!(ch, '\n' | '\u{2028}');
+        let start = chars[from..pos].iter().rposition(is_break).map_or(from, |i| from + i + 1);
+        let end = chars[pos..].iter().position(is_break).map_or(chars.len(), |i| pos + i);
+        Some(start..end)
     }
 
     /// Start (`end` = false) or end of the caret's line.
     fn line_edge(&mut self, c: Caret, end: bool) -> usize {
         let lines = self.story_lines(c.frame);
+        if let Some(r) = self.hidden_line(c, &lines, c.pos) {
+            return if end { r.end } else { r.start };
+        }
         match Self::line_of(&lines, c.pos) {
             Some(i) => {
                 let r = &lines[i].line.char_range;
@@ -413,6 +476,25 @@ impl NewpubApp {
     /// Caret position one line down or up, keeping the goal x.
     fn vertical(&mut self, c: Caret, down: bool) -> (usize, Option<f64>) {
         let lines = self.story_lines(c.frame);
+        let len = self.story_len_of(c.frame);
+        if let Some(r) = self.hidden_line(c, &lines, c.pos) {
+            let col = c.pos - r.start;
+            let from = self.hidden_from(c.frame, &lines);
+            if down {
+                let next = (r.end < len).then(|| self.hidden_line(c, &lines, r.end + 1)).flatten();
+                return (next.map_or(len, |n| (n.start + col).min(n.end)), None);
+            }
+            if r.start > from {
+                let prev = self.hidden_line(c, &lines, r.start - 1);
+                return (prev.map_or(from, |p| (p.start + col).min(p.end)), None);
+            }
+            // Up into the last line that is shown.
+            let last = lines.iter().max_by_key(|l| l.line.char_range.end);
+            return (
+                last.map_or(0, |l| l.line.char_range.start + col.min(l.line.char_range.len().saturating_sub(1))),
+                None,
+            );
+        }
         let Some(i) = Self::line_of(&lines, c.pos) else { return (c.pos, c.goal_x) };
         let cur = &lines[i];
         let goal = c.goal_x.unwrap_or(cur.origin.0 + Self::x_in_line(&cur.line, c.pos));
@@ -427,7 +509,8 @@ impl NewpubApp {
                 Self::pos_in_line(&t.line, goal - t.origin.0).clamp(t.line.char_range.start, t.line.char_range.end),
                 Some(goal),
             ),
-            None if down => (self.story_len_of(c.frame), Some(goal)),
+            // Down from the last line shown: into the text that does not fit, or the end of the story.
+            None if down => (self.hidden_from(c.frame, &lines), Some(goal)),
             None => (0, Some(goal)),
         }
     }
@@ -546,5 +629,26 @@ impl NewpubApp {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::smart_typing;
+
+    #[test]
+    fn quotes_and_dashes() {
+        let typed = |s: &str| smart_typing(&s.chars().collect::<Vec<_>>());
+        assert_eq!(typed("\""), Some((1, "\u{201c}")));
+        assert_eq!(typed("say \""), Some((1, "\u{201c}")));
+        assert_eq!(typed("(\""), Some((1, "\u{201c}")));
+        assert_eq!(typed("word\""), Some((1, "\u{201d}")));
+        assert_eq!(typed("word.\""), Some((1, "\u{201d}")));
+        assert_eq!(typed("don'"), Some((1, "\u{2019}")));
+        assert_eq!(typed("\u{201c}'"), Some((1, "\u{2018}")));
+        assert_eq!(typed("one--"), Some((2, "\u{2014}")));
+        assert_eq!(typed("one --"), Some((2, "\u{2013}")));
+        assert_eq!(typed("----"), None, "a row of hyphens is left alone");
+        assert_eq!(typed("one-"), None);
     }
 }

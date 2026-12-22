@@ -110,7 +110,11 @@ fn main() -> Result<()> {
                     (name.to_string(), strip(v, "cmd"))
                 } else {
                     // "name" then, optionally, its fields as a JSON object.
-                    let next = actions.get(i + 1).filter(|n| !n.trim_start().starts_with(|c: char| c.is_alphabetic()));
+                    // An object with a "cmd" is the next action, not this one's fields.
+                    let next = actions.get(i + 1).filter(|n| {
+                        !n.trim_start().starts_with(|c: char| c.is_alphabetic())
+                            && serde_json::from_str::<Value>(n).ok().is_none_or(|v| v.get("cmd").is_none())
+                    });
                     let args = match next {
                         Some(n) => {
                             i += 1;
@@ -124,12 +128,20 @@ fn main() -> Result<()> {
                     };
                     (a.clone(), args)
                 };
-                let r = tool(&mut s, "newpub_action", serde_json::json!({"action": name, "args": args}))?;
+                let r = tool(
+                    &mut s,
+                    "newpub_action",
+                    serde_json::json!({"action": name, "args": args, "overwrite": true}),
+                )?;
                 println!("{}", r.text_of());
                 i += 1;
             }
             if let Some(path) = save {
-                let args = if path.is_empty() { serde_json::json!({}) } else { serde_json::json!({"path": path}) };
+                // On the command line the person named the file themselves.
+                let mut args = serde_json::json!({"overwrite": true});
+                if !path.is_empty() {
+                    args["path"] = path.into();
+                }
                 println!("{}", tool(&mut s, "newpub_save", args)?.text_of());
             }
             Ok(())
