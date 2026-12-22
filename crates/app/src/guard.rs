@@ -24,6 +24,9 @@ fn is_publication(path: &std::path::Path) -> bool {
 impl NewpubApp {
     /// Runs `p` now, or first asks about unsaved changes.
     pub(crate) fn guard(&mut self, p: Pending) {
+        if self.agent_blocked() {
+            return;
+        }
         if self.session.dirty {
             self.unsaved = Some(p);
         } else {
@@ -106,6 +109,7 @@ impl NewpubApp {
             });
         });
         match choice {
+            Some(false) if self.agent_blocked() => {}
             Some(false) => {
                 self.unsaved = None;
                 self.recovery_discard();

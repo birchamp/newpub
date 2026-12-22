@@ -260,6 +260,18 @@ impl NewpubApp {
                 self.view.boundaries = !self.view.boundaries;
             }
         });
+        group(ui, "Agents", |ui| {
+            let on = self.agent_door();
+            let r = ribbon_button(ui, ic::ROBOT, "Let Agents Connect", on, true);
+            let r = r.on_hover_text(
+                "AI agents on this computer, such as Claude Code, can work in this window with you. Nothing on the \
+                 network can. docs/agent.md says how to connect one.",
+            );
+            if r.clicked() {
+                self.set_agent_door(!on);
+                self.recent.set_setting("agents", if on { "off" } else { "on" });
+            }
+        });
         group(ui, "Appearance", |ui| {
             let dark = ui.visuals().dark_mode;
             let (icon, label) = if dark { (ic::SUN, "Light Mode") } else { (ic::MOON, "Dark Mode") };

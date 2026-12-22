@@ -61,6 +61,8 @@ fn path_field(ui: &mut egui::Ui, label: &str, value: &mut String, kind: Browse, 
         let l = ui.label(label);
         ui.add(egui::TextEdit::singleline(value).desired_width(240.0)).labelled_by(l.id);
         if widgets::small_button(ui, ic::FOLDER_OPEN, "Browse…", false, true).clicked()
+            // The system's file dialog is the person's: an agent types the path.
+            && !crate::hands::Hands::acting(ui.ctx())
             && let Some(p) = browse(kind, value, folder)
         {
             *value = p;

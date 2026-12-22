@@ -198,6 +198,10 @@ impl NewpubApp {
                 }
             });
         });
+        if (discard_all || recover.is_some()) && self.agent_acts() {
+            self.status = "Error: recovering or discarding this work is for the person to decide".into();
+            return;
+        }
         let Some(r) = self.recovery.as_mut() else { return };
         if later {
             r.offers.clear();

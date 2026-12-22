@@ -6,8 +6,14 @@ use newpub_engine::Session;
 use newpub_engine::layout::FontStore;
 use std::sync::Arc;
 
-/// The folders an agent may use, when one works in the window (`--agent`).
-type Agent = Option<Vec<std::path::PathBuf>>;
+/// How agents work in the window.
+#[derive(Clone, Default)]
+struct Agent {
+    /// The program that started newpub is one (`--agent`).
+    stdio: bool,
+    /// More folders they may use (`--agent-dir`).
+    dirs: Vec<std::path::PathBuf>,
+}
 
 fn main() -> eframe::Result {
     let mut session = Session::new(Arc::new(FontStore::with_system()));
@@ -16,28 +22,30 @@ fn main() -> eframe::Result {
     // (double-click on a .npub file), which then replaces the template picker.
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `--agent-dir <folder>` (repeatable) lets the agent use files there too.
-    let mut agent = None;
-    let mut dirs = vec![];
+    let mut agent = Agent::default();
     let mut file = None;
+    let mut start_screen = true;
     let mut rest = args.into_iter();
     while let Some(a) = rest.next() {
         match a.as_str() {
-            "--agent" => agent = Some(()),
-            "--agent-dir" => dirs.extend(rest.next().map(|d| session.base_dir.join(d))),
+            "--agent" => agent.stdio = true,
+            "--no-start-screen" => start_screen = false,
+            "--agent-dir" => agent.dirs.extend(rest.next().map(|d| session.base_dir.join(d))),
             a if a.starts_with("--") => {}
             _ => file = file.or(Some(a)),
         }
     }
-    let agent = agent.map(|()| dirs);
-    let opened = file.is_some_and(|path| {
-        // A Publisher file is imported by the app on its first frame, so it reports what it imported.
-        if path.to_ascii_lowercase().ends_with(".pub") {
-            newpub_app::request_open(session.base_dir.join(&path));
-            return true;
-        }
-        let path = session.base_dir.join(path).to_string_lossy().to_string();
-        session.run(&newpub_engine::Action::Session(newpub_engine::SessionAction::Open { path })).is_ok()
-    });
+    // Without a file named, what `newpub-agent window` starts goes straight to the page.
+    let opened = !start_screen
+        | file.is_some_and(|path| {
+            // A Publisher file is imported by the app on its first frame, so it reports what it imported.
+            if path.to_ascii_lowercase().ends_with(".pub") {
+                newpub_app::request_open(session.base_dir.join(&path));
+                return true;
+            }
+            let path = session.base_dir.join(path).to_string_lossy().to_string();
+            session.run(&newpub_engine::Action::Session(newpub_engine::SessionAction::Open { path })).is_ok()
+        });
     let mut viewport = egui::ViewportBuilder::default().with_title("newpub").with_inner_size([1280.0, 860.0]);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon/newpub-256.png")) {
         viewport = viewport.with_icon(icon);
@@ -169,16 +177,15 @@ mod macos {
 fn desktop_app(session: Session, opened: bool, agent: Agent) -> NewpubApp {
     let mut app = with_recovery(NewpubApp::new(session).with_persistent_recent());
     app.clipboard_html = Some(Box::new(|| arboard::Clipboard::new().ok()?.get().html().ok()));
-    app.startup_picker = !opened && agent.is_none();
-    match agent {
+    app.startup_picker = !opened && !agent.stdio;
+    for dir in agent.dirs {
+        app.allow_agent_dir(dir);
+    }
+    if agent.stdio {
         // The person and the agent name files from the same folder: the one newpub was started in.
-        Some(dirs) => {
-            for dir in dirs {
-                app.allow_agent_dir(dir);
-            }
-            app.attach_agent();
-        }
-        None => app = app.with_save_folder(),
+        app.attach_agent();
+    } else {
+        app = app.with_save_folder().with_agent_door();
     }
     app
 }

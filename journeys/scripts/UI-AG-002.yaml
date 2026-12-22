@@ -1,0 +1,68 @@
+id: UI-AG-002
+title: An agent uses the window itself — it reads the controls by name, clicks, types, fills, drags and presses keys as a person does, reaches dialogs, printing and zoom, is told what went wrong, and cannot touch the person's unsaved work that way either
+covers: [AG-03]
+ui: true
+steps:
+  # what the window shows, by name
+  - agent: {tool: newpub_window_view, args: {search: "text box"}, path: /controls/0, check: {equals: "button \"Text Box\""}}
+  - agent: {tool: newpub_window_view, args: {}, path: /page, check: {equals: 0}}
+  # a text box drawn and filled, with bold for part of it: the document changes as for a person
+  - agent:
+      tool: newpub_window_use
+      args:
+        steps:
+          - {click: "Text Box"}
+          - {drag: [["1in", "1in"], ["6in", "3in"]]}
+          - {type: "Order of service\nWelcome "}
+          - {key: "B", command: true}
+          - {type: "friends"}
+      path: /editing
+      check: {equals: true}
+  - expect: {query: {q: page_objects, page: 0}, path: /0, gt: 0, as: f}
+  - expect: {query: {q: story_text, target: $f}, equals: "Order of service\nWelcome friends"}
+  - expect: {query: {q: char_attrs, target: $f, at: 20}, path: /bold, equals: false}
+  - expect: {query: {q: char_attrs, target: $f, at: 26}, path: /bold, equals: true}
+  # a field far down the Format panel is scrolled to; a list is used through its search field
+  - agent: {tool: newpub_window_use, args: {steps: [{key: "Escape"}, {fill: "Width", text: "4in"}]}}
+  - expect: {query: {q: object, id: $f}, path: /rect/w, equals: 288}
+  - agent: {tool: newpub_window_use, args: {steps: [{click: "Font"}, {type: "liberation serif"}, {key: "Enter"}]}}
+  - expect: {query: {q: char_attrs, target: $f, at: 0}, path: /font, equals: "Liberation Serif"}
+  # an open list is reported as what has just appeared
+  - agent: {tool: newpub_window_use, args: {steps: [{click: "Font"}, {type: "mono"}]}, path: /controls, check: {contains: "field \"Find a font\" = \"mono\""}}
+  - agent: {tool: newpub_window_use, args: {steps: [{key: "Escape"}]}}
+  # select by id, go to a page, a right click and its menu
+  - agent: {tool: newpub_action, args: {action: duplicate_page, args: {page: 0}}}
+  - agent: {tool: newpub_window_use, args: {steps: [{page: 1}]}, path: /selection, check: {len: 0}}
+  - agent: {tool: newpub_window_use, args: {steps: [{select: [$f]}]}, error: true, path: /text, check: {contains: "not on page 1"}}
+  - agent: {tool: newpub_window_use, args: {steps: [{page: 0}, {select: [$f]}]}, path: /selection, check: {equals: [$f]}}
+  # mistakes say what is there instead, and which step failed
+  - agent: {tool: newpub_window_use, args: {steps: [{click: "View"}, {click: "Dark Theme"}]}, error: true, path: /text, check: {contains: "step 2"}}
+  - agent: {tool: newpub_window_use, args: {steps: [{click: "Dark Theme"}]}, error: true, path: /text, check: {contains: "Dark Mode"}}
+  - agent: {tool: newpub_window_use, args: {steps: [{clik: "View"}]}, error: true, path: /text, check: {contains: "unknown field"}}
+  - agent: {tool: newpub_window_use, args: {steps: [{drag: [[0, 0], [9000, 0]]}]}, error: true, path: /text, check: {contains: "not in view"}}
+  - agent: {tool: newpub_window_use, args: {steps: [{click: "100%"}]}, path: /zoom, check: {equals: 1}}
+  - agent: {tool: newpub_window_use, args: {steps: [{click: "Fit Page"}]}}
+  # printing, which only the window has
+  - agent: {tool: newpub_window_use, args: {steps: [{key: "P", command: true}]}, path: "/windows/Print publication", check: {contains: "button \"Send to Printer\""}}
+  - agent: {tool: newpub_window_use, args: {steps: [{fill: "Pages", text: "1"}, {click: "Send to Printer"}]}, path: /dialog_open, check: {equals: false}}
+  - expect_pdf: {file: print-spool/job-1.pdf, pages: 1, text_contains: ["Order of service"]}
+  # saving through the dialog; the agent's own work is not taken for the person's
+  - agent: {tool: newpub_window_use, args: {steps: [{key: "S", command: true}, {fill: "File name", text: "program.npub"}, {click: "Save File"}]}}
+  - expect_files: {dir: ".", contains: ["program.npub"]}
+  - expect: {query: {q: session}, path: /dirty, equals: false}
+  # outside its folders it cannot save this way either
+  - agent: {tool: newpub_window_use, args: {steps: [{key: "S", command: true}, {fill: "File name", text: "../outside.npub"}, {click: "Save File"}]}, path: /message, check: {contains: "outside the folders"}}
+  - agent: {tool: newpub_window_use, args: {steps: [{key: "Escape"}]}, path: /dialog_open, check: {equals: false}}
+  # the person changes something: the agent's clicks can neither save over it, nor drop it
+  - click: {label: "Home"}
+  - click: {label: "Rectangle"}
+  - drag: {from: [1in, 5in], to: [3in, 6in]}
+  - agent: {tool: newpub_window_use, args: {steps: [{click: "New"}]}, path: /message, check: {contains: "unsaved changes the person made"}}
+  - agent: {tool: newpub_window_use, args: {steps: [{key: "S", command: true}, {click: "Save File"}]}, path: /message, check: {contains: "the person has unsaved changes"}}
+  - agent: {tool: newpub_window_use, args: {steps: [{key: "Escape"}]}}
+  - click: {label: "New"}
+  - expect_ui: {label: "Don't Save"}
+  - agent: {tool: newpub_window_use, args: {steps: [{click: "Don't Save"}]}, path: /message, check: {contains: "unsaved changes the person made"}}
+  - expect: {query: {q: page_objects, page: 0}, len: 2}
+  - click: {label: "Cancel"}
+  - expect: {query: {q: session}, path: /dirty, equals: true}

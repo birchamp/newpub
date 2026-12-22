@@ -10,22 +10,10 @@ pub struct Recent {
     store: Option<PathBuf>,
 }
 
-/// newpub's folder in the OS config dir.
-pub fn config_dir() -> Option<PathBuf> {
-    config_file().and_then(|f| f.parent().map(Path::to_path_buf))
-}
+pub use newpub_agent::config_dir;
 
 fn config_file() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    }?;
-    Some(base.join("newpub").join("recent.json"))
+    Some(config_dir()?.join("recent.json"))
 }
 
 impl Recent {

@@ -360,6 +360,11 @@ pub fn agent_step(host: &mut dyn newpub_agent::Host, args: &Value) -> Result<Val
     let tool = args.get("tool").and_then(|t| t.as_str()).ok_or_else(|| anyhow!("agent needs a tool"))?;
     let targs = args.get("args").cloned().unwrap_or(Value::Null);
     let r = newpub_agent::call_tool(host, tool, &targs)?;
+    agent_result(tool, &r, args)
+}
+
+/// What `agent_step` makes of a tool's result.
+pub fn agent_result(tool: &str, r: &newpub_agent::ToolResult, args: &Value) -> Result<Value> {
     let text: Vec<&str> = r.content.iter().filter_map(|c| c.get("text").and_then(|t| t.as_str())).collect();
     let text = text.join("\n");
     let want_error = args.get("error").and_then(|e| e.as_bool()).unwrap_or(false);

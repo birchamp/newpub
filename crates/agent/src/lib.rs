@@ -9,8 +9,10 @@
 //! The tool dispatch is generic over a [`Host`]: the headless server uses a bare `Session`, the app
 //! implements `Host` on itself to keep its view in step and to protect the person's unsaved work.
 
+pub mod door;
+
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
 use anyhow::{Result, anyhow, bail};
@@ -85,9 +87,35 @@ fn overwrite_arg(args: &Map<String, Value>) -> bool {
     args.get("overwrite").and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// newpub's folder in the OS config dir: settings, recovery copies, templates and the open windows' doors.
+pub fn config_dir() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    }?;
+    Some(base.join("newpub"))
+}
+
 /// What the tools act on: the headless server's session, or the running app.
 pub trait Host {
     fn session(&mut self) -> &mut Session;
+    /// True for the app: the window tools (`WINDOW_TOOLS`) are there too.
+    fn has_window(&self) -> bool {
+        false
+    }
+    /// Starts a window tool. It takes several frames, so its result comes from `window_result`.
+    fn window_start(&mut self, tool: &str, _args: &Value) -> Result<()> {
+        bail!("{tool} needs the newpub window: connect with `newpub-agent window`")
+    }
+    /// The result of the window tool started last, once it has finished.
+    fn window_result(&mut self) -> Option<ToolResult> {
+        None
+    }
     /// Called with every action and query before it runs (its `cmd` name and fields). The app refuses what would work
     /// against the person at the window: files outside the folders the agent may use, or AutoRecover changes.
     fn before_action(&mut self, _name: &str, _args: &Value) -> Result<()> {
@@ -124,6 +152,31 @@ pub struct ToolResult {
 }
 
 impl ToolResult {
+    /// The text blocks and pictures of a window tool's answer.
+    pub fn window(summary: &str, value: Value, png: Option<Vec<u8>>) -> ToolResult {
+        let mut r = ToolResult::data(summary, value);
+        if let Some(png) = png {
+            let data = base64::engine::general_purpose::STANDARD.encode(&png);
+            r.content.push(json!({"type": "image", "data": data, "mimeType": "image/png"}));
+        }
+        r
+    }
+
+    /// A result as `to_json` wrote it.
+    pub fn from_json(v: &Value) -> ToolResult {
+        ToolResult {
+            content: v["content"].as_array().cloned().unwrap_or_default(),
+            structured: v.get("structuredContent").cloned(),
+            is_error: v["isError"].as_bool().unwrap_or(false),
+        }
+    }
+
+    /// The first picture's bytes.
+    pub fn image(&self) -> Option<Vec<u8>> {
+        let data = self.content.iter().find_map(|c| c.get("data"))?.as_str()?;
+        base64::engine::general_purpose::STANDARD.decode(data).ok()
+    }
+
     fn text(s: impl Into<String>) -> ToolResult {
         ToolResult { content: vec![json!({"type": "text", "text": s.into()})], structured: None, is_error: false }
     }
@@ -134,7 +187,7 @@ impl ToolResult {
         ToolResult { content: vec![json!({"type": "text", "text": text})], structured: Some(value), is_error: false }
     }
 
-    fn error(e: impl std::fmt::Display) -> ToolResult {
+    pub fn error(e: impl std::fmt::Display) -> ToolResult {
         ToolResult { content: vec![json!({"type": "text", "text": e.to_string()})], structured: None, is_error: true }
     }
 
@@ -167,8 +220,55 @@ fn pretty(v: &Value) -> String {
 
 // ---- Tools ------------------------------------------------------------------------------------------------
 
-/// The tool list for `tools/list`.
-pub fn tools() -> Vec<Value> {
+/// The tools that work the window itself, for a host that has one.
+pub const WINDOW_TOOLS: [&str; 2] = ["newpub_window_view", "newpub_window_use"];
+
+/// The tool list for `tools/list`: with a window, the window tools too.
+pub fn tools(window: bool) -> Vec<Value> {
+    let mut list = document_tools();
+    if window {
+        list.extend(window_tools());
+    }
+    list
+}
+
+fn window_tools() -> Vec<Value> {
+    let shot = json!({"type": "boolean", "description": "Also return a picture of the window (default false)."});
+    vec![
+        json!({
+            "name": "newpub_window_view",
+            "description": "What the newpub window shows: the current page, selection, zoom and tool, the message in \
+                the status bar, and every button, field, list and menu entry by name with its value and state, those in dialogs and other \
+                windows over the page under `windows`. \
+                `search` lists only the controls whose name contains a word.",
+            "inputSchema": {"type": "object", "additionalProperties": false, "properties": {
+                "search": {"type": "string"},
+                "screenshot": shot,
+            }},
+            "annotations": {"readOnlyHint": true},
+        }),
+        json!({
+            "name": "newpub_window_use",
+            "description": "Work the newpub window as a person does, one or more steps in order; stops at the first \
+                step that cannot be done and says why. Use it for what is only in the window (dialogs, printing, \
+                zoom, panels, showing the person something); document changes are quicker with newpub_action. \
+                Each step is an object with one of: {\"page\": 0} show a page; {\"select\": [12]} select objects by \
+                id; {\"click\": \"Print\"} a control by name, or {\"click\": [72, 72]} a point on the page (points; \
+                options button: \"right\", double, nth, shift, command, alt); {\"fill\": \"File name\", \"text\": \
+                \"a.npub\"} replace a field's text; {\"type\": \"Hello\"} at the caret; {\"key\": \"Enter\"} (options \
+                shift, command, alt); {\"drag\": [[72, 72], [200, 200]]} on the page (options shift, alt); \
+                {\"scroll\": [0, 200]} the canvas; {\"hover\": \"Bold\"}. Returns the view afterwards, with the \
+                controls of open dialogs and windows and those that have just appeared (a menu, a list, a tab). \
+                Browse buttons are the person's: type a path instead. Waits while the person is typing or clicking.",
+            "inputSchema": {"type": "object", "additionalProperties": false, "required": ["steps"], "properties": {
+                "steps": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+                "screenshot": shot,
+            }},
+        }),
+    ]
+}
+
+fn document_tools() -> Vec<Value> {
     let obj = |props: Value, required: &[&str]| json!({"type": "object", "properties": props, "required": required, "additionalProperties": false});
     vec![
         json!({
@@ -285,16 +385,26 @@ pub fn tools() -> Vec<Value> {
     ]
 }
 
-/// Names of every tool, in `tools()` order.
-pub fn tool_names() -> Vec<String> {
-    tools().iter().filter_map(|t| t.get("name").and_then(|n| n.as_str()).map(str::to_string)).collect()
+/// Names of the tools, in `tools()` order.
+pub fn tool_names(window: bool) -> Vec<String> {
+    tools(window).iter().filter_map(|t| t.get("name").and_then(|n| n.as_str()).map(str::to_string)).collect()
 }
 
 /// Runs one tool. Failures come back as results with `is_error`, never as JSON-RPC errors, so the agent can read
 /// and act on them. An unknown tool name is the one exception (`Err`), which MCP reports as invalid params.
+/// The window tools go through `Host::window_start`, which `Link::pump` calls.
 pub fn call_tool(host: &mut dyn Host, name: &str, args: &Value) -> Result<ToolResult> {
-    if !tool_names().iter().any(|n| n == name) {
-        bail!("unknown tool {name}; the tools are {}", tool_names().join(", "));
+    if WINDOW_TOOLS.contains(&name) {
+        let e = if host.has_window() {
+            "call it on its own, not in a JSON-RPC batch"
+        } else {
+            "it needs the newpub window: connect with `newpub-agent window`"
+        };
+        return Ok(ToolResult::error(format!("{name}: {e}")));
+    }
+    let names = tool_names(host.has_window());
+    if !names.iter().any(|n| n == name) {
+        bail!("unknown tool {name}; the tools are {}", names.join(", "));
     }
     Ok(match call(host, name, args) {
         Ok(r) => r,
@@ -630,6 +740,8 @@ pub fn status(s: &mut Session) -> Value {
         ));
     }
     let path = s.path.as_ref().map(|p| p.to_string_lossy().to_string());
+    // Relative paths in actions start here.
+    let folder = s.base_dir.to_string_lossy().to_string();
     let dirty = s.dirty;
     let (can_undo, can_redo) = (s.can_undo(), s.can_redo());
     let doc = s.doc();
@@ -642,6 +754,7 @@ pub fn status(s: &mut Session) -> Value {
     }
     json!({
         "path": path,
+        "folder": folder,
         "dirty": dirty,
         "can_undo": can_undo,
         "can_redo": can_redo,
@@ -754,7 +867,7 @@ pub fn handle(host: &mut dyn Host, msg: &Value) -> Option<Value> {
             }))
         }
         "ping" => reply(json!({})),
-        "tools/list" => reply(json!({"tools": tools()})),
+        "tools/list" => reply(json!({"tools": tools(host.has_window())})),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(|n| n.as_str()) else {
                 return error(-32602, "tools/call needs params.name".into());
@@ -792,7 +905,9 @@ find, ...). Look at the result with newpub_render_page. Geometry is in points (7
 top-left corner; lengths also accept strings such as \"2in\" or \"50mm\"; pages are numbered from 0. Every action \
 is one undo step: newpub_action \"undo\" reverts it. Save with newpub_save and export with newpub_export_pdf. When \
 the server runs inside the newpub window, a person may be working too: actions that replace the publication are \
-refused while they have unsaved changes.";
+refused while they have unsaved changes. There, newpub_window_view lists what the window shows and \
+newpub_window_use clicks, types and drags in it as a person does, which reaches everything else: dialogs, printing, \
+zoom and panels. Relative file paths start in the `folder` newpub_status reports.";
 
 fn parse_error(e: impl std::fmt::Display) -> Value {
     json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("parse error: {e}")}})
@@ -827,91 +942,136 @@ pub type Waker = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
 pub struct Pumped {
     /// Messages answered.
     pub handled: usize,
-    /// The client closed the connection: no more requests will come.
-    pub closed: bool,
+    /// Clients that connected and disconnected.
+    pub opened: usize,
+    pub closed: usize,
+    /// A window tool is running: pump again next frame.
+    pub busy: bool,
 }
 
-/// An MCP connection for a host that lives on another thread (the app's UI thread): a reader thread queues
-/// requests, the host answers them with [`Link::pump`], and replies go back through the shared writer.
+type Out = Arc<Mutex<Box<dyn Write + Send>>>;
+
+/// What the reader threads queue for the host.
+enum Event {
+    Opened,
+    Message(Value, Out),
+    Closed,
+}
+
+fn send(out: &Out, v: &Value) {
+    if let Ok(mut out) = out.lock() {
+        let _ = writeln!(out, "{v}");
+        let _ = out.flush();
+    }
+}
+
+/// The MCP connections of a host that lives on another thread (the app's UI thread): a reader thread per client
+/// queues its requests, the host answers them in order with [`Link::pump`].
 pub struct Link {
-    requests: mpsc::Receiver<Value>,
-    out: Arc<Mutex<Box<dyn Write + Send>>>,
+    events: mpsc::Receiver<Event>,
+    /// The client a running window tool answers to, and its request's id.
+    waiting: Option<(Value, Out)>,
 }
 
-/// Queued by the reader thread when the input ends.
-const EOF: &str = "newpub/eof";
+/// Adds clients to a [`Link`].
+#[derive(Clone)]
+pub struct Hub {
+    events: mpsc::Sender<Event>,
+    wake: Waker,
+}
+
+/// A link without clients. `wake` runs on a reader thread after everything it queues.
+pub fn link(wake: Waker) -> (Hub, Link) {
+    let (tx, rx) = mpsc::channel();
+    (Hub { events: tx, wake }, Link { events: rx, waiting: None })
+}
 
 impl Link {
-    pub fn reply(&self, v: &Value) {
-        if let Ok(mut out) = self.out.lock() {
-            let _ = writeln!(out, "{v}");
-            let _ = out.flush();
-        }
-    }
-
-    /// Answers every queued request through `host`.
-    pub fn pump(&self, host: &mut dyn Host) -> Pumped {
+    /// Answers the queued requests through `host`, up to one that starts a window tool.
+    pub fn pump(&mut self, host: &mut dyn Host) -> Pumped {
         let mut p = Pumped::default();
-        while let Ok(msg) = self.requests.try_recv() {
-            if msg.get("method").and_then(|m| m.as_str()) == Some(EOF) {
-                p.closed = true;
-                break;
-            }
+        if let Some((id, out)) = self.waiting.take() {
+            let Some(r) = host.window_result() else {
+                self.waiting = Some((id, out));
+                p.busy = true;
+                return p;
+            };
+            send(&out, &json!({"jsonrpc": "2.0", "id": id, "result": r.to_json()}));
             p.handled += 1;
-            if let Some(r) = handle(host, &msg) {
-                self.reply(&r);
+        }
+        while let Ok(event) = self.events.try_recv() {
+            let (msg, out) = match event {
+                Event::Opened => {
+                    p.opened += 1;
+                    continue;
+                }
+                Event::Closed => {
+                    p.closed += 1;
+                    continue;
+                }
+                Event::Message(msg, out) => (msg, out),
+            };
+            p.handled += 1;
+            if let Some((tool, args)) = window_call(&msg) {
+                let id = msg["id"].clone();
+                match host.window_start(tool, args) {
+                    Ok(()) => {
+                        self.waiting = Some((id, out));
+                        p.busy = true;
+                        return p;
+                    }
+                    Err(e) => {
+                        let r = ToolResult::error(format!("{tool}: {e:#}"));
+                        send(&out, &json!({"jsonrpc": "2.0", "id": id, "result": r.to_json()}));
+                    }
+                }
+            } else if let Some(r) = handle(host, &msg) {
+                send(&out, &r);
             }
         }
         p
     }
 }
 
-/// Starts the stdin reader thread of a [`Link`] writing to stdout.
-pub fn stdio_link(wake: Waker) -> Link {
-    link_from(std::io::BufReader::new(std::io::stdin()), Box::new(std::io::stdout()), wake)
+/// The tool and arguments of a well-formed request that calls a window tool.
+fn window_call(msg: &Value) -> Option<(&str, &Value)> {
+    let tool = msg["params"]["name"].as_str().filter(|n| WINDOW_TOOLS.contains(n))?;
+    let request = msg["jsonrpc"] == "2.0" && msg["method"] == "tools/call";
+    (request && (msg["id"].is_string() || msg["id"].is_number())).then_some((tool, &msg["params"]["arguments"]))
 }
 
-/// A [`Link`] over any reader and writer. `wake` runs on the reader thread after each queued message and at the
-/// end of the input.
-pub fn link_from(reader: impl BufRead + Send + 'static, out: Box<dyn Write + Send>, wake: Waker) -> Link {
-    let (tx, rx) = mpsc::channel();
-    let out = Arc::new(Mutex::new(out));
-    let errors = out.clone();
-    std::thread::Builder::new()
-        .name("newpub-agent-reader".into())
-        .spawn(move || {
-            let wake_host = || {
-                if let Ok(w) = wake.lock()
-                    && let Some(f) = w.as_ref()
-                {
-                    f();
-                }
-            };
-            for line in reader.lines() {
-                let Ok(line) = line else { break };
-                if line.trim().is_empty() {
-                    continue;
-                }
-                match serde_json::from_str::<Value>(&line) {
-                    Ok(msg) => {
-                        if tx.send(msg).is_err() {
-                            return;
-                        }
-                    }
-                    Err(e) => {
-                        if let Ok(mut o) = errors.lock() {
-                            let _ = writeln!(o, "{}", parse_error(e));
-                            let _ = o.flush();
-                        }
-                    }
-                }
-                wake_host();
+impl Hub {
+    /// Serves a client on stdin and stdout.
+    pub fn serve_stdio(&self) {
+        let hub = self.clone();
+        std::thread::spawn(move || hub.serve(std::io::stdin().lock(), Box::new(std::io::stdout())));
+    }
+
+    /// Queues what a client sends until its input ends.
+    pub fn serve(&self, reader: impl BufRead, out: Box<dyn Write + Send>) {
+        let out = Arc::new(Mutex::new(out));
+        self.queue(Event::Opened);
+        for line in reader.lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
             }
-            let _ = tx.send(json!({"method": EOF}));
-            wake_host();
-        })
-        .expect("spawn the agent reader thread");
-    Link { requests: rx, out }
+            match serde_json::from_str::<Value>(&line) {
+                Ok(msg) => self.queue(Event::Message(msg, out.clone())),
+                Err(e) => send(&out, &parse_error(e)),
+            }
+        }
+        self.queue(Event::Closed);
+    }
+
+    fn queue(&self, event: Event) {
+        let _ = self.events.send(event);
+        if let Ok(w) = self.wake.lock()
+            && let Some(f) = w.as_ref()
+        {
+            f();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -943,20 +1103,22 @@ mod tests {
         let w: Waker = Arc::new(Mutex::new(None));
         let counter = woken.clone();
         *w.lock().unwrap() = Some(Box::new(move || *counter.lock().unwrap() += 1));
-        let link = link_from(std::io::Cursor::new(input.to_string()), Box::new(sink.clone()), w);
+        let (hub, mut link) = link(w);
+        let out = Box::new(sink.clone());
+        std::thread::spawn(move || hub.serve(std::io::Cursor::new(input.to_string()), out));
         let mut session = Session::bundled();
         // The EOF marker is the last thing the reader queues.
         let mut total = Pumped::default();
         for _ in 0..400 {
             let p = link.pump(&mut session);
             total.handled += p.handled;
-            total.closed |= p.closed;
-            if total.closed {
+            total.closed += p.closed;
+            if total.closed > 0 {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(total.closed, "the link reports the end of the input");
+        assert!(total.closed == 1, "the link reports the end of the input");
         assert_eq!(total.handled, 3, "ping, the notification and the tool call");
         let out = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
         // The reader thread answers the parse error itself, so it may land before the ping's reply.

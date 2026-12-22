@@ -102,6 +102,21 @@ fn ensure_visible(h: &mut Harness<'_, NewpubApp>, label: &str) -> Result<()> {
     Ok(())
 }
 
+/// A tool that works the window: it goes on frame by frame, as in the running app.
+fn window_tool(h: &mut Harness<'_, NewpubApp>, tool: &str, args: &Value) -> Result<Value> {
+    use newpub_agent::Host;
+    let r = match h.state_mut().window_start(tool, &args["args"]) {
+        Err(e) => newpub_agent::ToolResult::error(e),
+        Ok(()) => (0..3000)
+            .find_map(|_| {
+                h.run_steps(1);
+                h.state_mut().window_result()
+            })
+            .ok_or_else(|| anyhow!("{tool} did not finish"))?,
+    };
+    runner::agent_result(tool, &r, args)
+}
+
 fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Result<()> {
     let m = step.as_object().ok_or_else(|| anyhow!("step must be a map"))?;
     let (name, raw) = m.iter().find(|(k, _)| *k != "as").ok_or_else(|| anyhow!("empty step"))?;
@@ -342,7 +357,12 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
         "run" => settle(h),
         "agent" => {
             // The app itself is the MCP host, as with `newpub --agent`.
-            let v = runner::agent_step(h.state_mut(), &args)?;
+            let tool = args.get("tool").and_then(|t| t.as_str()).unwrap_or("").to_string();
+            let v = if newpub_agent::WINDOW_TOOLS.contains(&tool.as_str()) {
+                window_tool(h, &tool, &args)?
+            } else {
+                runner::agent_step(h.state_mut(), &args)?
+            };
             if let Some(Value::String(var)) = m.get("as").or_else(|| args.get("as")) {
                 ctx.vars.insert(var.clone(), v);
             }

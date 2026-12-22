@@ -12,6 +12,7 @@ mod format_state;
 mod freeform;
 mod guard;
 mod guides_ui;
+mod hands;
 mod html_paste;
 mod icons;
 mod inspector;
@@ -220,6 +221,10 @@ pub struct NewpubApp {
     /// A connected agent (`newpub --agent`).
     agent: Option<agent::Live>,
     pub(crate) agent_guard: agent::Guard,
+    /// What an agent is doing in the window (hands.rs), and what came of it.
+    job: Option<hands::Job>,
+    job_result: Option<newpub_agent::ToolResult>,
+    agent_ctx: Option<egui::Context>,
     /// Formatting chosen at a caret for the text typed there next (`format_state::format_text`).
     pub(crate) typing: Option<(text_edit::Caret, core::CharAttrs)>,
     /// Smart quotes and dashes while typing (Review > Smart Quotes).
@@ -325,6 +330,9 @@ impl NewpubApp {
             insert_ui: Default::default(),
             agent: None,
             agent_guard: Default::default(),
+            job: None,
+            job_result: None,
+            agent_ctx: None,
             typing: None,
             smart_typing: true,
             clip_text: None,
@@ -478,11 +486,19 @@ impl NewpubApp {
     /// Runs an action and reports errors in the status bar.
     pub fn act(&mut self, a: impl Into<Action>) -> Option<newpub_engine::Outcome> {
         let before = self.session.revision();
-        match self.session.run(&a.into()) {
+        let a = a.into();
+        // An agent at the controls keeps to the same rules as its tools, and its work is not the person's.
+        let agent = self.agent_acts();
+        if agent && let Err(e) = self.agent_may_run(&a) {
+            self.status = format!("Error: {e}");
+            return None;
+        }
+        match self.session.run(&a) {
             Ok(o) => {
-                // Every action here is the person's own (an agent's go to the session directly).
-                self.agent_guard.person_work =
-                    self.session.dirty && (self.agent_guard.person_work || self.session.revision() != before);
+                if !agent {
+                    self.agent_guard.person_work =
+                        self.session.dirty && (self.agent_guard.person_work || self.session.revision() != before);
+                }
                 self.sync_after_change();
                 Some(o)
             }
@@ -557,6 +573,7 @@ impl NewpubApp {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if !std::mem::replace(&mut self.themed, true) {
+            ctx.plugin_or_default::<hands::Hands>();
             // Fonts registered now are usable from the next frame on.
             theme::install(&ctx);
             let dark = self.recent.dark_mode().unwrap_or(false);
@@ -1444,5 +1461,14 @@ pub(crate) fn labeled_field(ui: &mut egui::Ui, label: &str, value: &mut String) 
 impl eframe::App for NewpubApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         NewpubApp::ui(self, ui);
+    }
+
+    /// Runs while the window is hidden too, when `ui` does not: an agent's request does not wait until the person
+    /// looks again.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let hidden = |v: &egui::ViewportInfo| v.minimized == Some(true) || v.occluded == Some(true);
+        if self.themed && ctx.input(|i| hidden(i.viewport())) {
+            self.agent_pump(ctx);
+        }
     }
 }

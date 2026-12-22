@@ -6,16 +6,24 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
-use newpub_agent::{Host, Link, Waker};
+use newpub_agent::door::Door;
+use newpub_agent::{Host, Hub, Link, ToolResult, Waker};
+use newpub_engine::Action;
 
 use crate::text_edit::Caret;
-use crate::{Dialog, NewpubApp};
+use crate::{Dialog, NewpubApp, hands};
 
-/// A live connection: the reader thread queues requests and wakes the UI, which answers them each frame.
+/// The agents' connections: reader threads queue requests and wake the UI, which answers them each frame.
 pub struct Live {
     link: Link,
+    hub: Hub,
     wake: Waker,
+    /// Open to agents that find this window (`newpub-agent window`); `None` with "Let Agents Connect" off.
+    door: Option<Door>,
 }
+
+const PERSONS_WORK: &str = "the publication has unsaved changes the person made; ask them to save or discard their \
+    work first (saving it yourself does not count)";
 
 /// What the app keeps about an agent working in its window.
 #[derive(Default)]
@@ -76,25 +84,21 @@ impl Host for NewpubApp {
         &mut self.session
     }
 
+    fn has_window(&self) -> bool {
+        true
+    }
+
+    fn window_start(&mut self, tool: &str, args: &serde_json::Value) -> Result<()> {
+        self.job = Some(hands::Job::new(tool, args)?);
+        Ok(())
+    }
+
+    fn window_result(&mut self) -> Option<ToolResult> {
+        self.job_result.take()
+    }
+
     fn before_action(&mut self, name: &str, args: &serde_json::Value) -> Result<()> {
-        if matches!(name, "set_autosave" | "recover_autosave") {
-            bail!("{name}: AutoRecover belongs to the person at the window and cannot be changed by an agent");
-        }
-        for key in ["path", "dir"] {
-            // `page`-like numbers and JSON pointers are not files: only strings under these names are.
-            if let Some(p) = args.get(key).and_then(|v| v.as_str()) {
-                self.check_folder(p)?;
-            }
-        }
-        // The person's file never receives their unfinished edits because an agent saved.
-        if name == "save"
-            && self.agent_guard.person_work
-            && self.session.dirty
-            && let (Some(own), Some(p)) = (&self.session.path, args.get("path").and_then(|v| v.as_str()))
-            && resolved(own) == resolved(&self.session.base_dir.join(p))
-        {
-            bail!("the person has unsaved changes of their own in this file; ask them to save it, or save a copy");
-        }
+        self.agent_may(name, args)?;
         if self.agent_guard.caret.is_none()
             && let Some(c) = self.caret
         {
@@ -106,10 +110,7 @@ impl Host for NewpubApp {
     /// The person's unsaved work is never replaced behind their back (UI-16): they save or discard it themselves.
     fn before_replace(&mut self) -> Result<()> {
         if self.agent_guard.person_work {
-            bail!(
-                "the publication has unsaved changes the person made; ask them to save or discard their work first \
-                 (saving it yourself does not count)"
-            );
+            bail!(PERSONS_WORK);
         }
         if self.session.dirty {
             bail!("the publication has unsaved changes; call newpub_save first");
@@ -156,6 +157,48 @@ impl Host for NewpubApp {
 }
 
 impl NewpubApp {
+    /// What an agent may not do in the person's window, whichever way it asks.
+    fn agent_may(&self, name: &str, args: &serde_json::Value) -> Result<()> {
+        if matches!(name, "set_autosave" | "recover_autosave") {
+            bail!("{name}: AutoRecover belongs to the person at the window and cannot be changed by an agent");
+        }
+        for key in ["path", "dir"] {
+            // `page`-like numbers and JSON pointers are not files: only strings under these names are.
+            if let Some(p) = args.get(key).and_then(|v| v.as_str()) {
+                self.check_folder(p)?;
+            }
+        }
+        // The person's file never receives their unfinished edits because an agent saved.
+        if name == "save"
+            && self.agent_guard.person_work
+            && self.session.dirty
+            && let (Some(own), Some(p)) = (&self.session.path, args.get("path").and_then(|v| v.as_str()))
+            && resolved(own) == resolved(&self.session.base_dir.join(p))
+        {
+            bail!("the person has unsaved changes of their own in this file; ask them to save it, or save a copy");
+        }
+        Ok(())
+    }
+
+    /// `agent_may` for an action the agent reached through a button or dialog.
+    pub(crate) fn agent_may_run(&self, a: &Action) -> Result<()> {
+        let args = serde_json::to_value(a)?;
+        let name = args["cmd"].as_str().unwrap_or("");
+        if newpub_agent::REPLACING.contains(&name) && self.agent_guard.person_work {
+            bail!(PERSONS_WORK);
+        }
+        self.agent_may(name, &args)
+    }
+
+    /// True, and says why in the status bar, when an agent at the controls would drop the person's unsaved work.
+    pub(crate) fn agent_blocked(&mut self) -> bool {
+        let blocked = self.agent_guard.person_work && self.agent_acts();
+        if blocked {
+            self.status = format!("Error: {PERSONS_WORK}");
+        }
+        blocked
+    }
+
     /// Lets an agent use files in `dir` too (`--agent-dir`).
     pub fn allow_agent_dir(&mut self, dir: PathBuf) {
         self.agent_guard.dirs.push(dir);
@@ -173,21 +216,56 @@ impl NewpubApp {
         }
         bail!(
             "{path} is outside the folders this agent may use (the start folder and the open publication's folder); \
-             the person can allow another one by starting newpub with --agent-dir <folder>"
+             the person can open a file there themselves, or start newpub with --agent-dir <folder>"
         )
+    }
+
+    fn live(&mut self) -> &mut Live {
+        self.agent.get_or_insert_with(|| {
+            let wake: Waker = Arc::new(Mutex::new(None));
+            let (hub, link) = newpub_agent::link(wake.clone());
+            Live { link, hub, wake, door: None }
+        })
     }
 
     /// Starts serving MCP on stdin/stdout (the `--agent` flag).
     pub fn attach_agent(&mut self) {
-        let wake: Waker = Arc::new(Mutex::new(None));
-        let link = newpub_agent::stdio_link(wake.clone());
-        self.agent = Some(Live { link, wake });
+        self.live().hub.serve_stdio();
     }
 
-    /// Answers the requests an agent queued since the last frame. When the client closes the connection the
-    /// window stays open with the publication, and the status bar says so.
+    /// Lets agents on this computer find and use this window, unless the person turned that off.
+    pub fn with_agent_door(mut self) -> NewpubApp {
+        // Started from a menu, newpub's own folder means nothing: files are named from where the person's are.
+        if let Some(dir) = &self.save_dir {
+            self.session.base_dir = dir.clone();
+        }
+        if self.recent.setting("agents").as_deref() != Some("off") {
+            self.set_agent_door(true);
+        }
+        self
+    }
+
+    pub(crate) fn agent_door(&self) -> bool {
+        self.agent.as_ref().is_some_and(|l| l.door.is_some())
+    }
+
+    pub(crate) fn set_agent_door(&mut self, open: bool) {
+        let live = self.live();
+        live.door = None;
+        if open {
+            let config = newpub_agent::config_dir().ok_or_else(|| anyhow::anyhow!("there is no config folder"));
+            match config.and_then(|c| Door::open(&c, live.hub.clone())) {
+                Ok(door) => live.door = Some(door),
+                Err(e) => self.status = format!("Error: agents cannot connect: {e:#}"),
+            }
+        }
+    }
+
+    /// Answers the requests agents queued since the last frame and goes on with what one does in the window. When
+    /// a client closes the connection the window stays open with the publication, and the status bar says so.
     pub(crate) fn agent_pump(&mut self, ctx: &egui::Context) {
-        let Some(live) = self.agent.take() else { return };
+        self.job_tick(ctx);
+        let Some(mut live) = self.agent.take() else { return };
         if let Ok(mut w) = live.wake.lock()
             && w.is_none()
         {
@@ -195,13 +273,14 @@ impl NewpubApp {
             *w = Some(Box::new(move || c.request_repaint()));
         }
         let pumped = live.link.pump(self);
-        if pumped.handled > 0 || pumped.closed {
+        self.agent = Some(live);
+        if pumped != newpub_agent::Pumped::default() {
             ctx.request_repaint();
         }
-        if pumped.closed {
+        if pumped.closed > 0 {
             self.status = "Agent disconnected".into();
-        } else {
-            self.agent = Some(live);
+        } else if pumped.opened > 0 && pumped.handled == 0 {
+            self.status = "An agent connected to this window".into();
         }
     }
 }

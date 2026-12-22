@@ -5,9 +5,11 @@ use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
 use clap::{Parser, Subcommand};
+use newpub_agent::ToolResult;
+use newpub_agent::door::{self, Client};
 use newpub_engine::Session;
 use newpub_engine::layout::FontStore;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Parser)]
 #[command(name = "newpub-agent", version, about = "Agent access to newpub: an MCP server and a command line")]
@@ -15,6 +17,9 @@ struct Cli {
     /// Use only the bundled fonts (deterministic output, as in journeys) instead of the system's fonts.
     #[arg(long, global = true)]
     bundled_fonts: bool,
+    /// Work on the publication in the open newpub window (started if none is open) instead of one of its own.
+    #[arg(long, global = true)]
+    window: bool,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -27,6 +32,24 @@ enum Cmd {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+    /// Serve MCP on stdin/stdout for the open newpub window; the first tool call starts newpub if none is open.
+    Window,
+    /// Run any MCP tool by name with its arguments as JSON, e.g. `--window call newpub_window_use '{"steps": …}'`.
+    Call {
+        /// The publication to open first (omit to start blank, or to use the window's).
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Write the picture the tool returns to this PNG file.
+        #[arg(long)]
+        image: Option<PathBuf>,
+        tool: String,
+        #[arg(default_value = "{}")]
+        args: String,
+    },
+    /// List the MCP tools with what they take.
+    Tools,
+    /// Print how to connect newpub to Claude Code and other MCP clients on this computer.
+    Setup,
     /// Run actions ({"cmd": ...} JSON objects, or "name" followed by its fields as JSON) on a publication.
     Exec {
         /// The publication to open first (omit to start blank).
@@ -47,7 +70,7 @@ enum Cmd {
     /// Render a page to a PNG file.
     Render {
         #[arg(long)]
-        file: PathBuf,
+        file: Option<PathBuf>,
         #[arg(long, default_value_t = 0)]
         page: usize,
         #[arg(long, default_value_t = 96.0)]
@@ -58,7 +81,7 @@ enum Cmd {
     /// Print the publication status (what newpub_status returns).
     Status {
         #[arg(long)]
-        file: PathBuf,
+        file: Option<PathBuf>,
     },
     /// Print the action and query reference (optionally only entries mentioning a word).
     Reference { search: Option<String> },
@@ -71,36 +94,112 @@ fn session(bundled: bool) -> Session {
     s
 }
 
-fn open(s: &mut Session, file: &Option<PathBuf>) -> Result<()> {
-    if let Some(f) = file {
-        let r = tool(s, "newpub_open", serde_json::json!({"path": f.to_string_lossy()}))?;
-        if r.is_error {
-            return Err(anyhow!("{}", r.text_of()));
-        }
-    }
-    Ok(())
+/// What a command works on.
+enum Target {
+    Own(Box<Session>),
+    Window(Client),
 }
 
-/// Runs a tool; a failure is printed to stderr and ends the program with exit status 1.
-fn tool(s: &mut Session, name: &str, args: Value) -> Result<newpub_agent::ToolResult> {
-    let r = newpub_agent::call_tool(s, name, &args)?;
-    if r.is_error {
-        eprintln!("{}", r.text_of());
-        std::process::exit(1);
+impl Target {
+    /// Runs a tool; a failure is printed to stderr and ends the program with exit status 1.
+    fn tool(&mut self, name: &str, args: Value) -> Result<ToolResult> {
+        let r = match self {
+            Target::Own(s) => newpub_agent::call_tool(&mut **s, name, &args)?,
+            Target::Window(c) => c.call_tool(name, &args)?,
+        };
+        if r.is_error {
+            eprintln!("{}", r.text_of());
+            std::process::exit(1);
+        }
+        Ok(r)
     }
-    Ok(r)
+
+    fn open(&mut self, file: &Option<PathBuf>) -> Result<()> {
+        if let Some(f) = file {
+            // The window has a folder of its own; the file was named from this one.
+            let path = std::path::absolute(f)?;
+            self.tool("newpub_open", json!({"path": path.to_string_lossy()}))?;
+        }
+        Ok(())
+    }
+}
+
+fn config() -> Result<PathBuf> {
+    newpub_agent::config_dir().ok_or_else(|| anyhow!("this user has no config folder"))
+}
+
+fn setup() -> Result<()> {
+    let program = std::env::current_exe()?;
+    let program = program.to_string_lossy();
+    let json = |name: &str, args: &[&str]| {
+        let servers = json!({"mcpServers": {name: {"command": program, "args": args}}});
+        serde_json::to_string_pretty(&servers).expect("plain JSON")
+    };
+    println!(
+        "Claude Code, to work in the newpub window with you:\n  claude mcp add newpub -- \"{program}\" window\n\n\
+         Claude Code, to work on files without a window:\n  claude mcp add newpub-files -- \"{program}\"\n\n\
+         Claude Desktop and other MCP clients (their JSON configuration):\n{}\n\n\
+         An agent with a shell needs no setup: \"{program}\" tools lists what it can call.",
+        json("newpub", &["window"])
+    );
+    Ok(())
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let mut s = session(cli.bundled_fonts);
-    match cli.command.unwrap_or(Cmd::Serve { file: None }) {
+    let command = cli.command.unwrap_or(if cli.window { Cmd::Window } else { Cmd::Serve { file: None } });
+    match &command {
+        Cmd::Window => return door::serve_window(&config()?),
         Cmd::Serve { file } => {
-            open(&mut s, &file)?;
-            newpub_agent::serve_stdio(&mut s)
+            let mut s = session(cli.bundled_fonts);
+            if let Some(f) = file {
+                let args = json!({"path": f.to_string_lossy()});
+                let r = newpub_agent::call_tool(&mut s, "newpub_open", &args)?;
+                if r.is_error {
+                    bail!("{}", r.text_of());
+                }
+            }
+            return newpub_agent::serve_stdio(&mut s);
+        }
+        Cmd::Setup => return setup(),
+        Cmd::Tools => {
+            for t in newpub_agent::tools(true) {
+                let text = |k: &str| t[k].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+                println!("{}\n  {}\n  {}\n", text("name"), text("description"), t["inputSchema"]["properties"]);
+            }
+            return Ok(());
+        }
+        Cmd::Reference { search } => {
+            let args = match search {
+                Some(w) => json!({"search": w}),
+                None => json!({}),
+            };
+            println!("{}", newpub_agent::call_tool(&mut Session::bundled(), "newpub_reference", &args)?.text_of());
+            return Ok(());
+        }
+        _ => {}
+    }
+    if !cli.window && matches!(&command, Cmd::Render { file: None, .. } | Cmd::Status { file: None }) {
+        bail!("name the publication with --file, or use --window for the open one");
+    }
+    let mut s = if cli.window {
+        Target::Window(Client::connect_or_start(&config()?)?)
+    } else {
+        Target::Own(Box::new(session(cli.bundled_fonts)))
+    };
+    match command {
+        Cmd::Serve { .. } | Cmd::Window | Cmd::Setup | Cmd::Tools | Cmd::Reference { .. } => unreachable!("done above"),
+        Cmd::Call { file, image, tool, args } => {
+            s.open(&file)?;
+            let r = s.tool(&tool, serde_json::from_str(&args)?)?;
+            println!("{}", r.text_of());
+            if let Some(out) = image {
+                std::fs::write(&out, r.image().ok_or_else(|| anyhow!("{tool} returned no picture"))?)?;
+            }
+            Ok(())
         }
         Cmd::Exec { file, save, actions } => {
-            open(&mut s, &file)?;
+            s.open(&file)?;
             let mut i = 0;
             while i < actions.len() {
                 let a = &actions[i];
@@ -128,29 +227,25 @@ fn main() -> Result<()> {
                     };
                     (a.clone(), args)
                 };
-                let r = tool(
-                    &mut s,
-                    "newpub_action",
-                    serde_json::json!({"action": name, "args": args, "overwrite": true}),
-                )?;
+                let r = s.tool("newpub_action", json!({"action": name, "args": args, "overwrite": true}))?;
                 println!("{}", r.text_of());
                 i += 1;
             }
             if let Some(path) = save {
                 // On the command line the person named the file themselves.
-                let mut args = serde_json::json!({"overwrite": true});
+                let mut args = json!({"overwrite": true});
                 if !path.is_empty() {
                     args["path"] = path.into();
                 }
-                println!("{}", tool(&mut s, "newpub_save", args)?.text_of());
+                println!("{}", s.tool("newpub_save", args)?.text_of());
             }
             Ok(())
         }
         Cmd::Query { file, query } => {
-            open(&mut s, &file)?;
+            s.open(&file)?;
             let v: Value = serde_json::from_str(&query)?;
             let name = v.get("q").and_then(|q| q.as_str()).ok_or_else(|| anyhow!("{query}: no \"q\""))?.to_string();
-            let r = tool(&mut s, "newpub_query", serde_json::json!({"query": name, "args": strip(v, "q")}))?;
+            let r = s.tool("newpub_query", json!({"query": name, "args": strip(v, "q")}))?;
             match &r.structured {
                 Some(v) => println!("{}", serde_json::to_string_pretty(v)?),
                 None => println!("{}", r.text_of()),
@@ -158,26 +253,18 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Render { file, page, dpi, out } => {
-            open(&mut s, &Some(file))?;
+            s.open(&file)?;
             if !(newpub_agent::MIN_DPI..=newpub_agent::MAX_DPI).contains(&dpi) {
                 bail!("--dpi must be between {} and {}", newpub_agent::MIN_DPI, newpub_agent::MAX_DPI);
             }
-            let png = s.page_png(page, dpi).map_err(|e| anyhow!("{e}"))?;
-            std::fs::write(&out, png)?;
+            let r = s.tool("newpub_render_page", json!({"page": page, "dpi": dpi}))?;
+            std::fs::write(&out, r.image().ok_or_else(|| anyhow!("no picture came back"))?)?;
             println!("wrote {}", out.display());
             Ok(())
         }
         Cmd::Status { file } => {
-            open(&mut s, &Some(file))?;
-            println!("{}", serde_json::to_string_pretty(&newpub_agent::status(&mut s))?);
-            Ok(())
-        }
-        Cmd::Reference { search } => {
-            let args = match search {
-                Some(w) => serde_json::json!({"search": w}),
-                None => serde_json::json!({}),
-            };
-            println!("{}", tool(&mut s, "newpub_reference", args)?.text_of());
+            s.open(&file)?;
+            println!("{}", serde_json::to_string_pretty(&s.tool("newpub_status", json!({}))?.structured)?);
             Ok(())
         }
     }
