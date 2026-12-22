@@ -97,9 +97,6 @@ fn to_color32(c: &Color) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// Where windows open: below the ribbon, so they never cover its buttons.
-const WIN_POS: egui::Pos2 = egui::pos2(40.0, 200.0);
-
 const BG_SWATCHES: [&str; 8] = ["#ffffff", "#fff8e7", "#ffeecc", "#e8f4f8", "#e9f5e9", "#f5e6f0", "#eeeeee", "#1f2a37"];
 
 const PRESETS: [(&str, f64, f64); 4] =
@@ -262,10 +259,11 @@ impl NewpubApp {
     }
 
     fn win_page_setup(&mut self, ctx: &egui::Context, open: &mut bool, cmds: &mut Vec<Command>) {
+        let at = self.tool_window_pos();
         let (suffix, _) = unit_suffix(self.view.units);
         let status = &mut self.status;
         let d = &mut self.design_ui;
-        egui::Window::new("Page Size and Margins").open(open).collapsible(false).default_pos(WIN_POS).show(ctx, |ui| {
+        egui::Window::new("Page Size and Margins").open(open).collapsible(false).default_pos(at).show(ctx, |ui| {
             widgets::hint(ui, "Presets");
             ui.horizontal(|ui| {
                 for (name, w, h) in PRESETS {
@@ -330,6 +328,7 @@ impl NewpubApp {
     }
 
     fn win_color_scheme(&mut self, ctx: &egui::Context, open: &mut bool, cmds: &mut Vec<Command>) {
+        let at = self.tool_window_pos();
         let schemes: Vec<ColorScheme> = self
             .session
             .query(&Query::ColorSchemes)
@@ -337,7 +336,7 @@ impl NewpubApp {
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
         let current = self.session.doc().color_scheme.as_ref().map(|c| c.name.clone());
-        egui::Window::new("Color Schemes").open(open).collapsible(false).default_pos(WIN_POS).show(ctx, |ui| {
+        egui::Window::new("Color Schemes").open(open).collapsible(false).default_pos(at).show(ctx, |ui| {
             for s in &schemes {
                 let on = current.as_deref() == Some(s.name.as_str());
                 let colors = [&s.main, &s.accent1, &s.accent2, &s.accent3, &s.accent4, &s.accent5];
@@ -357,6 +356,7 @@ impl NewpubApp {
     }
 
     fn win_font_scheme(&mut self, ctx: &egui::Context, open: &mut bool, cmds: &mut Vec<Command>) {
+        let at = self.tool_window_pos();
         let schemes: Vec<FontScheme> = self
             .session
             .query(&Query::FontSchemes)
@@ -364,7 +364,7 @@ impl NewpubApp {
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
         let current = self.session.doc().font_scheme.as_ref().map(|c| c.name.clone());
-        egui::Window::new("Font Schemes").open(open).collapsible(false).default_pos(WIN_POS).show(ctx, |ui| {
+        egui::Window::new("Font Schemes").open(open).collapsible(false).default_pos(at).show(ctx, |ui| {
             for s in &schemes {
                 let on = current.as_deref() == Some(s.name.as_str());
                 let row = scheme_row(ui, &s.name, on, |_, _| {});
@@ -380,10 +380,11 @@ impl NewpubApp {
     }
 
     fn win_background(&mut self, ctx: &egui::Context, open: &mut bool, cmds: &mut Vec<Command>) {
+        let at = self.tool_window_pos();
         let page = self.page;
         let pages = self.session.doc().pages.len();
         let d = &mut self.design_ui;
-        egui::Window::new("Page Background").open(open).collapsible(false).default_pos(WIN_POS).show(ctx, |ui| {
+        egui::Window::new("Page Background").open(open).collapsible(false).default_pos(at).show(ctx, |ui| {
             widgets::color_field(ui, "Background color", &mut d.bg);
             ui.horizontal(|ui| {
                 for hex in BG_SWATCHES {
@@ -414,6 +415,7 @@ impl NewpubApp {
     }
 
     fn win_masters(&mut self, ctx: &egui::Context, open: &mut bool, cmds: &mut Vec<Command>) {
+        let at = self.tool_window_pos();
         let masters: Vec<(Id, String)> = self.session.doc().masters.iter().map(|m| (m.id, m.name.clone())).collect();
         let (page, cur) = {
             let p = self.session.doc().pages.get(self.page);
@@ -424,7 +426,7 @@ impl NewpubApp {
             d.master_sel = None;
         }
         let target = d.master_sel.or(masters.last().map(|m| m.0));
-        egui::Window::new("Manage Masters").open(open).collapsible(false).default_pos(WIN_POS).show(ctx, |ui| {
+        egui::Window::new("Manage Masters").open(open).collapsible(false).default_pos(at).show(ctx, |ui| {
             if masters.is_empty() {
                 widgets::hint(ui, "No master pages yet.");
             }
@@ -482,10 +484,11 @@ impl NewpubApp {
     }
 
     fn win_guides(&mut self, ctx: &egui::Context, open: &mut bool, cmds: &mut Vec<Command>) {
+        let at = self.tool_window_pos();
         let (_, per) = unit_suffix(self.view.units);
         let status = &mut self.status;
         let d = &mut self.design_ui;
-        egui::Window::new("Guides and Grid Setup").open(open).collapsible(false).default_pos(WIN_POS).show(ctx, |ui| {
+        egui::Window::new("Guides and Grid Setup").open(open).collapsible(false).default_pos(at).show(ctx, |ui| {
             labeled_field(ui, "Grid columns", &mut d.cols);
             labeled_field(ui, "Grid rows", &mut d.rows);
             labeled_field(ui, "Gutter", &mut d.gutter);
@@ -515,9 +518,10 @@ impl NewpubApp {
     }
 
     fn win_baseline(&mut self, ctx: &egui::Context, open: &mut bool, cmds: &mut Vec<Command>) {
+        let at = self.tool_window_pos();
         let status = &mut self.status;
         let d = &mut self.design_ui;
-        egui::Window::new("Baseline Grid Setup").open(open).collapsible(false).default_pos(WIN_POS).show(ctx, |ui| {
+        egui::Window::new("Baseline Grid Setup").open(open).collapsible(false).default_pos(at).show(ctx, |ui| {
             labeled_field(ui, "Baseline spacing", &mut d.base_spacing);
             labeled_field(ui, "Baseline offset", &mut d.base_offset);
             ui.horizontal(|ui| {
@@ -537,13 +541,14 @@ impl NewpubApp {
     }
 
     fn win_layers(&mut self, ctx: &egui::Context, open: &mut bool, cmds: &mut Vec<Command>) {
+        let at = self.tool_window_pos();
         let layers: Vec<(Id, String, bool, bool)> =
             self.session.doc().layers.iter().map(|l| (l.id, l.name.clone(), l.visible, l.locked)).collect();
         let d = &mut self.design_ui;
         if d.layer_sel.is_some_and(|s| !layers.iter().any(|l| l.0 == s)) {
             d.layer_sel = None;
         }
-        egui::Window::new("Layer List").open(open).collapsible(false).default_pos(WIN_POS).show(ctx, |ui| {
+        egui::Window::new("Layer List").open(open).collapsible(false).default_pos(at).show(ctx, |ui| {
             if layers.is_empty() {
                 widgets::hint(ui, "No layers yet.");
             }
@@ -614,34 +619,32 @@ impl NewpubApp {
     }
 
     fn win_section(&mut self, ctx: &egui::Context, open: &mut bool, cmds: &mut Vec<Command>) {
+        let at = self.tool_window_pos();
         let page = self.page;
         let status = &mut self.status;
         let d = &mut self.design_ui;
-        egui::Window::new("Page Numbering Section").open(open).collapsible(false).default_pos(WIN_POS).show(
-            ctx,
-            |ui| {
-                widgets::hint(ui, &format!("A new numbering section starts at page {}.", page + 1));
-                labeled_field(ui, "Start at", &mut d.sec_start);
-                egui::ComboBox::from_label("Number format")
-                    .selected_text(FORMATS.iter().find(|f| f.0 == d.sec_format).map(|f| f.1).unwrap_or(""))
-                    .show_ui(ui, |ui| {
-                        for (f, name) in FORMATS {
-                            ui.selectable_value(&mut d.sec_format, f, name);
-                        }
-                    });
-                ui.horizontal(|ui| {
-                    if widgets::primary_button(ui, "Apply Section").clicked() {
-                        match d.sec_start.trim().parse::<u32>() {
-                            Ok(start_at) => cmds.push(Command::SetSection { page, start_at, format: d.sec_format }),
-                            Err(_) => *status = "Error: start number must be a whole number".into(),
-                        }
-                    }
-                    if widgets::secondary_button(ui, "Remove Section").clicked() {
-                        cmds.push(Command::RemoveSection { page });
+        egui::Window::new("Page Numbering Section").open(open).collapsible(false).default_pos(at).show(ctx, |ui| {
+            widgets::hint(ui, &format!("A new numbering section starts at page {}.", page + 1));
+            labeled_field(ui, "Start at", &mut d.sec_start);
+            egui::ComboBox::from_label("Number format")
+                .selected_text(FORMATS.iter().find(|f| f.0 == d.sec_format).map(|f| f.1).unwrap_or(""))
+                .show_ui(ui, |ui| {
+                    for (f, name) in FORMATS {
+                        ui.selectable_value(&mut d.sec_format, f, name);
                     }
                 });
-            },
-        );
+            ui.horizontal(|ui| {
+                if widgets::primary_button(ui, "Apply Section").clicked() {
+                    match d.sec_start.trim().parse::<u32>() {
+                        Ok(start_at) => cmds.push(Command::SetSection { page, start_at, format: d.sec_format }),
+                        Err(_) => *status = "Error: start number must be a whole number".into(),
+                    }
+                }
+                if widgets::secondary_button(ui, "Remove Section").clicked() {
+                    cmds.push(Command::RemoveSection { page });
+                }
+            });
+        });
     }
 }
 

@@ -145,6 +145,6 @@ fn command_line_undo_then_redo() {
         .current_dir(&dir)
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "2");
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout).unwrap(), json!({"result": 2}));
     let _ = std::fs::remove_dir_all(&dir);
 }

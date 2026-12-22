@@ -270,8 +270,7 @@ impl NewpubApp {
 
     pub(crate) fn insert_windows(&mut self, ctx: &egui::Context) {
         let mut close = false;
-        // Below the ribbon, in the corner of the canvas beside the page.
-        let at = self.view.canvas_area.left_top() + egui::vec2(16.0, 16.0);
+        let at = self.tool_window_pos();
         match self.insert_ui.open {
             Open::None => return,
             Open::Table => {
