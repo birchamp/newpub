@@ -133,7 +133,8 @@ impl NewpubApp {
         }
         let [id] = self.selection[..] else { return None };
         let o = self.session.doc().objects.get(&id)?;
-        if o.locked || matches!(o.kind, ObjectKind::Group { .. }) || self.caret.is_some_and(|c| c.frame == id) {
+        if self.is_locked(o) || matches!(o.kind, ObjectKind::Group { .. }) || self.caret.is_some_and(|c| c.frame == id)
+        {
             return None;
         }
         Some(id)

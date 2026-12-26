@@ -90,11 +90,7 @@ impl NewpubApp {
     /// Rulers: a drag out of one makes a new guide.
     pub(crate) fn ruler_drag(&mut self, resp: &egui::Response, orientation: Orientation, canvas: ERect) {
         if resp.hovered() || resp.dragged() {
-            resp.ctx.set_cursor_icon(if orientation == Orientation::Horizontal {
-                egui::CursorIcon::ResizeVertical
-            } else {
-                egui::CursorIcon::ResizeHorizontal
-            });
+            resp.ctx.set_cursor_icon(crate::cursor_ui::guide_cursor(orientation));
         }
         if resp.drag_started() {
             self.view.guide_drag = Some(GuideDrag { id: None, orientation });
