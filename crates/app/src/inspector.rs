@@ -338,6 +338,7 @@ impl NewpubApp {
                 "Draw a Text Box, then type to fill it. Its corners snap to nearby guides, margins and other boxes, so it lines up without typing numbers.",
                 "Hold Shift while drawing to make a square, a circle, or a horizontal, vertical or 45° line.",
                 "Arrow keys nudge the selection; hold Shift for bigger steps.",
+                "The pointer shows what a drag will do: a double arrow on a handle resizes, a four-way arrow on an object moves it, an I-beam in the text you are editing selects text, and a crosshair draws.",
                 "Drag a corner handle to resize. A picture keeps its proportions; hold Shift to keep any object's proportions (or to free a picture's). Edge handles change one side.",
                 "Drag the green handle above a selected object to turn it; hold Shift for 15° steps. The Format panel's Rotation field takes an exact angle.",
                 "A red + on a text box means more text than fits: click it to continue the story in another box, or right-click it for other ways.",

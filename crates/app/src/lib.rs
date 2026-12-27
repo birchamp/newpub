@@ -5,6 +5,7 @@ mod a11y;
 mod agent;
 mod checker;
 mod clipboard;
+mod cursor_ui;
 mod dup;
 mod files;
 mod flow_ui;
@@ -948,7 +949,7 @@ impl NewpubApp {
                     accent.gamma_multiply(if editing { 0.5 } else { 1.0 }),
                 );
                 self.frame_outline(painter, r, deg, stroke);
-                if o.locked || editing {
+                if self.is_locked(o) || editing {
                     continue;
                 }
                 for c in self.screen_handles(r, deg) {
@@ -1000,7 +1001,7 @@ impl NewpubApp {
         let doc = self.session.doc();
         for id in &self.selection {
             let Some(o) = doc.objects.get(id) else { continue };
-            if o.locked || self.caret.is_some_and(|c| c.frame == *id) {
+            if self.is_locked(o) || self.caret.is_some_and(|c| c.frame == *id) {
                 continue;
             }
             let r = o.rect;
@@ -1048,8 +1049,10 @@ impl NewpubApp {
     fn handle_canvas_input(&mut self, resp: &egui::Response) {
         // "Link to Next Box" is modal: the pointer only hovers and clicks the box the story continues in (or
         // cancels); presses and drags move, resize, edit and create nothing.
+        // The cursor says what a press would start, or what the live drag does (`cursor_ui`).
+        let press = resp.ctx.input(|i| i.pointer.press_origin());
+        self.set_canvas_cursor(resp, press);
         if self.view.link_from.is_some() {
-            resp.ctx.set_cursor_icon(egui::CursorIcon::Alias);
             if resp.clicked()
                 && let Some(p) = resp.interact_pointer_pos()
             {
@@ -1058,23 +1061,11 @@ impl NewpubApp {
             }
             return;
         }
-        // Over a guide (and no object), the pointer shows that the guide can be dragged.
-        if self.tool == Tool::Select
-            && let Some(p) = resp.hover_pos()
-            && self.hit(self.screen_to_page(p).0, self.screen_to_page(p).1).is_none()
-            && let Some(g) = self.guide_at(p)
-        {
-            resp.ctx.set_cursor_icon(match g.orientation {
-                newpub_engine::core::Orientation::Horizontal => egui::CursorIcon::ResizeVertical,
-                newpub_engine::core::Orientation::Vertical => egui::CursorIcon::ResizeHorizontal,
-            });
-        }
         if self.tool == Tool::Freeform {
             self.freeform_input(resp);
             return;
         }
         // Inside the text frame being edited, the mouse places the caret and selects text.
-        let press = resp.ctx.input(|i| i.pointer.press_origin());
         if self.tool == Tool::Select
             && press.is_none_or(|p| self.handle_at(p).is_none() && self.rotation_handle_at(p).is_none())
             && self.text_pointer(resp, press)
@@ -1159,7 +1150,11 @@ impl NewpubApp {
                                     self.selection = vec![id];
                                 }
                             }
-                            self.moving = Some(Vec2::ZERO);
+                            // A locked object (its own lock or its layer's) is selected but not moved: the engine
+                            // would refuse the move, so there is nothing to preview.
+                            if !self.session.doc().objects.get(&id).is_some_and(|o| self.is_locked(o)) {
+                                self.moving = Some(Vec2::ZERO);
+                            }
                         }
                         // Objects come first; a guide is grabbed only where there is none.
                         None => match self.guide_at(p) {
@@ -1193,15 +1188,6 @@ impl NewpubApp {
         // Shift while turning constrains the angle to 15° steps, read every frame too.
         if let Some(r) = self.rotating.as_mut() {
             r.steps = shift;
-        }
-        if self.tool == Tool::Select {
-            if self.rotating.is_some() {
-                resp.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-            } else if self.drag_start.is_none()
-                && resp.hover_pos().is_some_and(|p| self.rotation_handle_at(p).is_some())
-            {
-                resp.ctx.set_cursor_icon(egui::CursorIcon::Grab);
-            }
         }
         if resp.dragged() {
             self.drag_now = resp.interact_pointer_pos();

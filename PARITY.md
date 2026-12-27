@@ -17,6 +17,7 @@ The goal is behavioural parity. We reproduce what Publisher does, never its code
   UI-34 was checked from CI run 49041371107 (commit 57ce327, pull request #10): the Linux, macOS and Windows journey jobs are green (157 journeys).
   UI-35 was checked from CI run 50554015307 (commit 71c3f6d, pull request #11): the Linux, macOS and Windows journey jobs are green (158 journeys).
   UI-36 to UI-42 and AG-03 were checked from CI run 51103071225 (commit 8e48991), green on Linux, macOS and Windows.
+  UI-43 was checked from CI run 52027832729 (commit f37772c, pull request #26): journeys, conformance, native-print and the dashboard green on Linux, macOS and Windows (164 journeys).
 - Journeys are written by the lead **before** an item is dispatched. The implementing agent never edits them.
 - Priorities: **P0** means newpub is unusable without it. **P1** means everyday work needs it.
   **P2** covers professional and occasional workflows. **P3** is rare, legacy, or research.
@@ -301,3 +302,4 @@ The goal is behavioural parity. We reproduce what Publisher does, never its code
 | UI-40 | P0 | Files are never replaced unasked: Save and every export suggest a free name made from the publication's, show the folder, ask Replace / Keep Both / Cancel when the file exists, and the status bar offers Show in Folder | UI-FD-001 | [x] |
 | UI-41 | P1 | Copies per sheet in Print and Export PDF: types that share a sheet use it by default, any small page can be repeated on Letter or A4; Half-sheet program type; Portrait / Landscape on the start screen | UI-PR-002 | [x] |
 | UI-42 | P1 | Picking and seeing what is on the page: a thin line is caught a few points to either side, a hidden object takes no clicks or dropped pictures, a Shift-marquee keeps the selection's order, and Grid Guides are drawn | UI-SE-001 | [x] |
+| UI-43 | P1 | Pointer cursors on the canvas: the pointer says what a drag will do before the press and while it is live: a double arrow on each resize handle in its direction (turned with a rotated object), a grab hand on the rotation handle, a four-way arrow on an object that a drag would move, an I-beam over the text being edited, a crosshair with a drawing tool, the guide arrows over a ruler guide, and the plain arrow over a locked object or the empty page | UI-CU-001 | [x] |

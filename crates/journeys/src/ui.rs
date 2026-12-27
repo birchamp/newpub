@@ -1,9 +1,11 @@
 //! UI journeys: drive the real egui app through its AccessKit tree with egui_kittest.
 //!
 //! UI steps: `click: {label, button, last}`, `fill: {label, text}`, `type: {text}`, `key: {key, command, shift}`,
-//! `drag: {from: [x, y], to: [x, y], shift, alt}` (or `from_ruler`/`to_ruler: top | left` for one end) and `click_at: [x, y]` (page points on the canvas),
+//! `drag: {from: [x, y], to: [x, y], shift, alt, escape, hold}` (or `from_ruler`/`to_ruler: top | left` for one end; `hold`
+//! leaves the button down for a later `release: {at: [x, y]}`) and `click_at: [x, y]` (page points on the canvas),
 //! `expect_ui: {label, exists}`, `focus: {label}` (keyboard focus), `scroll: {dx, dy}` (mouse wheel over
-//! the canvas, screen points), `hover: {label}`, `close_window: {}` (the window's close button), `drop_file: {path, at}` (a file
+//! the canvas, screen points), `hover: {label}` or `hover: {at: [x, y]}` (a page point; `expect` on `q: view` then
+//! reports the `cursor` shown), `close_window: {}` (the window's close button), `drop_file: {path, at}` (a file
 //! dragged from the desktop and dropped, optionally over a page point), `restart_app: {}` (the app goes away
 //! without a clean exit and starts again), `run: {}`.
 //! Journey options: `startup_template_picker: true` starts the app as the desktop binary does;
@@ -161,10 +163,37 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
             settle(h);
         }
         "hover" => {
-            // hover: {label} — the pointer rests over a widget (e.g. a gallery item).
-            let label = args.get("label").and_then(|v| v.as_str()).ok_or_else(|| anyhow!("hover needs label"))?;
-            let at = find(h, label)?.rect().center();
+            // hover: {label} — the pointer rests over a widget (e.g. a gallery item); hover: {at: [x, y]} — over a
+            // point of the current page, with no button down (what the cursor shows before a press).
+            let at = match args.get("at") {
+                Some(at) => {
+                    let (x, y) = pt(at)?;
+                    h.state().page_to_screen(x, y)
+                }
+                None => {
+                    let label =
+                        args.get("label").and_then(|v| v.as_str()).ok_or_else(|| anyhow!("hover needs label or at"))?;
+                    find(h, label)?.rect().center()
+                }
+            };
             h.hover_at(at);
+            settle(h);
+        }
+        "release" => {
+            // release: {at: [x, y]} — lets go of the button a `drag` with `hold: true` left down, at a page point.
+            // The pointer stays there (no `remove_cursor`), so the cursor at rest after the gesture can be read.
+            let (x, y) = pt(args.get("at").ok_or_else(|| anyhow!("release needs at"))?)?;
+            let p = h.state().page_to_screen(x, y);
+            h.hover_at(p);
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.run_steps(1);
+            h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
             settle(h);
         }
         "close_window" => {
@@ -214,7 +243,10 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
             // Page points; `from_ruler`/`to_ruler: top | left` start or end on a ruler, level with the other end.
             // `shift: true` / `alt: true` hold that key for the whole drag, as on a real keyboard. `escape: true`
             // presses Escape at the end of the drag, before the button is released (a cancelled gesture).
+            // `hold: true` leaves the button down at the end, so the live gesture can be inspected; a later
+            // `release` step lets go.
             let escape = args.get("escape").and_then(|v| v.as_bool()).unwrap_or(false);
+            let hold = args.get("hold").and_then(|v| v.as_bool()).unwrap_or(false);
             let mut mods = egui::Modifiers::NONE;
             if args.get("shift").and_then(|v| v.as_bool()).unwrap_or(false) {
                 mods |= egui::Modifiers::SHIFT;
@@ -222,7 +254,7 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
             if args.get("alt").and_then(|v| v.as_bool()).unwrap_or(false) {
                 mods |= egui::Modifiers::ALT;
             }
-            let held = mods != egui::Modifiers::NONE || escape;
+            let held = mods != egui::Modifiers::NONE || escape || hold;
             let ruler = |h: &Harness<'_, NewpubApp>, which: &str| -> Result<egui::Rect> {
                 let label = match which {
                     "top" => "Horizontal ruler",
@@ -276,7 +308,9 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
                 h.key_press(egui::Key::Escape);
                 h.run_steps(1);
             }
-            if held {
+            if hold {
+                // The button stays down at `b`; the modifiers too, for the frames until `release`.
+            } else if held {
                 h.event(egui::Event::PointerButton {
                     pos: b,
                     button: egui::PointerButton::Primary,
@@ -372,6 +406,9 @@ fn ui_step(h: &mut Harness<'_, NewpubApp>, ctx: &mut Ctx, step: &Value) -> Resul
             // App view state is answered by the app, not the engine.
             let spec = args.as_object().ok_or_else(|| anyhow!("expect needs a map"))?;
             let mut actual = h.state().view_state();
+            // The cursor egui handed to the window after the last frame ("Default", "Move", "ResizeNwSe", ...):
+            // what the person sees, so it is read here rather than asked of the app.
+            actual["cursor"] = format!("{:?}", h.output().platform_output.cursor_icon).into();
             if let Some(p) = spec.get("path").and_then(|p| p.as_str()) {
                 actual = runner::pointer(&actual, p)?.clone();
             }

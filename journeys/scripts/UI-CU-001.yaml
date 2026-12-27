@@ -1,0 +1,296 @@
+id: UI-CU-001
+title: Pointer cursors on the canvas — the plain arrow over an empty page, a crosshair with a drawing tool, the four double-headed arrows on the eight handles turned with the object's rotation, an open hand on the rotation handle, the I-beam inside the text being edited, the move cross over an object (the selected box at rest included, where a drag moves it), the plain arrow over a locked object, the handle's arrow through a live resize and a closed hand through a live move with undo and redo of each, a guide's arrow over a ruler guide and while it is dragged, back to the arrow once the selection is cleared, and the document survives save / open
+covers: [UI-43]
+ui: true
+steps:
+  # --- Letter page 612 × 792, 36 pt margins: snap targets at x 0, 36, 306, 576, 612 and y 0, 36, 396, 756, 792.
+  # The harness zoom is about 0.71, so a handle's 8 px hit square is about 11 pt and the snap distance (6 px)
+  # about 8.4 pt; every hover lands on a handle centre read from the view query, and every drag ends 16 pt or
+  # more from any target. `/cursor` is the cursor egui handed to the window after the last frame.
+  - expect: {query: {q: object_count, page: 0}, equals: 0}
+  - expect: {query: {q: view}, path: /tool, equals: Select}
+  - expect: {query: {q: view}, path: /zoom, gt: 0.6}
+  - expect: {query: {q: view}, path: /zoom, lt: 1.0}
+  # an empty page under the Select tool: the plain arrow
+  - hover: {at: [306, 396]}
+  - expect: {query: {q: view}, path: /cursor, equals: Default}
+
+  # --- 1. the Text Box tool shows a crosshair over the page; a box T drawn from (72, 72) to (288, 180) opens
+  # for typing, with the I-beam inside it. Escape leaves T selected; the Format panel makes its geometry exact:
+  # (72, 72, 216, 108), centre (180, 126).
+  - click: {label: "Text Box"}
+  - expect: {query: {q: view}, path: /tool, equals: TextBox}
+  - hover: {at: [180, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Crosshair}
+  - drag: {from: [72, 72], to: [288, 180]}
+  - expect: {query: {q: object_count, page: 0}, equals: 1}
+  - expect: {query: {q: page_objects, page: 0}, path: /0, gt: 0, as: t}
+  - expect: {query: {q: object, id: $t}, path: /kind/type, equals: text}
+  - expect: {query: {q: view}, path: /tool, equals: Select}
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - expect: {query: {q: view}, path: /editing, equals: true}
+  - hover: {at: [180, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Text}
+  - type: {text: "Cursors"}
+  - key: {key: "Escape"}
+  - expect: {query: {q: view}, path: /editing, equals: false}
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - fill: {label: "X position", text: "1in"}
+  - fill: {label: "Y position", text: "1in"}
+  - fill: {label: "Width", text: "3in"}
+  - fill: {label: "Height", text: "1.5in"}
+  - expect: {query: {q: object, id: $t}, path: /rect, equals: {x: 72, y: 72, w: 216, h: 108}}
+  - expect: {query: {q: object, id: $t}, path: /rotation, equals: 0}
+
+  # --- 2. T's eight handles (0 TL, 1 TR, 2 BL, 3 BR, 4 top, 5 bottom, 6 left, 7 right): the diagonals on the
+  # corners, the vertical arrow on the top and bottom edges, the horizontal one on the left and right edges;
+  # the open hand on the green rotation handle above the top edge; the move cross over the body of the selected
+  # text box at rest: a drag moves it (a click still places the caret).
+  - expect: {query: {q: view}, path: /handles, len: 8}
+  - expect: {query: {q: view}, path: /handles/0, equals: [72, 72], as: tl}
+  - expect: {query: {q: view}, path: /handles/1, equals: [288, 72], as: tr}
+  - expect: {query: {q: view}, path: /handles/2, equals: [72, 180], as: bl}
+  - expect: {query: {q: view}, path: /handles/3, equals: [288, 180], as: br}
+  - expect: {query: {q: view}, path: /handles/4, equals: [180, 72], as: top}
+  - expect: {query: {q: view}, path: /handles/5, equals: [180, 180], as: bottom}
+  - expect: {query: {q: view}, path: /handles/6, equals: [72, 126], as: left}
+  - expect: {query: {q: view}, path: /handles/7, equals: [288, 126], as: right}
+  - expect: {query: {q: view}, path: /rotation_handle/0, approx: [180, 0.01]}
+  - expect: {query: {q: view}, path: /rotation_handle/1, lt: 72}
+  - expect: {query: {q: view}, path: /rotation_handle, len: 2, as: rh}
+  - hover: {at: $tl}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNwSe}
+  - hover: {at: $br}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNwSe}
+  - hover: {at: $tr}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNeSw}
+  - hover: {at: $bl}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNeSw}
+  - hover: {at: $top}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeVertical}
+  - hover: {at: $bottom}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeVertical}
+  - hover: {at: $left}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeHorizontal}
+  - hover: {at: $right}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeHorizontal}
+  - hover: {at: $rh}
+  - expect: {query: {q: view}, path: /cursor, equals: Grab}
+  - hover: {at: [180, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Move}
+
+  # --- 3. a rectangle R drawn from (360, 72) to (504, 180) with a crosshair, made exact (360, 72, 144, 108),
+  # centre (432, 126). Drawing selects R: T, no longer the selected one, shows the move cross. T selected again
+  # by a click, R shows the move cross and so does T: a drag on a selected box at rest moves it.
+  - click: {label: "Rectangle"}
+  - expect: {query: {q: view}, path: /tool, equals: Rectangle}
+  - hover: {at: [432, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Crosshair}
+  - drag: {from: [360, 72], to: [504, 180]}
+  - expect: {query: {q: object_count, page: 0}, equals: 2}
+  - expect: {query: {q: page_objects, page: 0}, path: /1, gt: 0, as: r}
+  - expect: {query: {q: object, id: $r}, path: /kind/kind, equals: rect}
+  - expect: {query: {q: view}, path: /tool, equals: Select}
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - fill: {label: "X position", text: "5in"}
+  - fill: {label: "Y position", text: "1in"}
+  - fill: {label: "Width", text: "2in"}
+  - fill: {label: "Height", text: "1.5in"}
+  - expect: {query: {q: object, id: $r}, path: /rect, equals: {x: 360, y: 72, w: 144, h: 108}}
+  - hover: {at: [180, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Move}
+  - click_at: [180, 126]
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - hover: {at: [432, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Move}
+  - hover: {at: [180, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Move}
+
+  # --- 4. R turned 90° through the Format panel's Rotation field: its handles turn with it, so the top edge's
+  # handle (local (432, 72)) sits at (486, 126) and shows the horizontal arrow, the right edge's (local
+  # (504, 126)) at (432, 198) the vertical one, and the diagonals swap: the top-left corner (local (360, 72)),
+  # now at (486, 54), shows the NE–SW arrow and the top-right (local (504, 72)), at (486, 198), the NW–SE one.
+  # The rotation handle keeps the open hand. A click on R's centre takes the keyboard focus out of the field.
+  - click_at: [432, 126]
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - fill: {label: "Rotation", text: "90"}
+  - expect: {query: {q: object, id: $r}, path: /rotation, equals: 90}
+  - click_at: [432, 126]
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - expect: {query: {q: view}, path: /handles/4/0, approx: [486, 0.01]}
+  - expect: {query: {q: view}, path: /handles/4/1, approx: [126, 0.01]}
+  - expect: {query: {q: view}, path: /handles/4, len: 2, as: rtop}
+  - expect: {query: {q: view}, path: /handles/7/0, approx: [432, 0.01]}
+  - expect: {query: {q: view}, path: /handles/7/1, approx: [198, 0.01]}
+  - expect: {query: {q: view}, path: /handles/7, len: 2, as: rright}
+  - expect: {query: {q: view}, path: /handles/0/0, approx: [486, 0.01]}
+  - expect: {query: {q: view}, path: /handles/0/1, approx: [54, 0.01]}
+  - expect: {query: {q: view}, path: /handles/0, len: 2, as: rtl}
+  - expect: {query: {q: view}, path: /handles/1/0, approx: [486, 0.01]}
+  - expect: {query: {q: view}, path: /handles/1/1, approx: [198, 0.01]}
+  - expect: {query: {q: view}, path: /handles/1, len: 2, as: rtr}
+  - expect: {query: {q: view}, path: /handles/5, len: 2, as: rbottom}
+  - expect: {query: {q: view}, path: /handles/3, len: 2, as: rbr}
+  - expect: {query: {q: view}, path: /rotation_handle, len: 2, as: rrh}
+  - hover: {at: $rtop}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeHorizontal}
+  - hover: {at: $rbottom}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeHorizontal}
+  - hover: {at: $rright}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeVertical}
+  - hover: {at: $rtl}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNeSw}
+  - hover: {at: $rbr}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNeSw}
+  - hover: {at: $rtr}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNwSe}
+  - hover: {at: $rrh}
+  - expect: {query: {q: view}, path: /cursor, equals: Grab}
+  - hover: {at: [432, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Move}
+
+  # --- 5. R locked from the Format panel's Arrange row: it can still be selected but not moved, so its body
+  # shows the plain arrow, selected or not; T, unselected, still shows the move cross. R stays locked.
+  - click: {label: "Lock object"}
+  - expect: {query: {q: object, id: $r}, path: /locked, equals: true}
+  - expect: {query: {q: view}, path: /selection, equals: [$r]}
+  - hover: {at: [432, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Default}
+  - hover: {at: [180, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Move}
+  - click_at: [180, 126]
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - hover: {at: [432, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Default}
+
+  # --- 6. a live resize: T's bottom-right handle (288, 180) dragged to (330, 216) and held shows the NW–SE
+  # arrow while the button is down (the view sees the resize in progress); the release makes T 258 × 144 from
+  # its fixed top-left corner. 330 is 24 pt from the page centre line and 30 from R's left edge, 216 is 18 pt
+  # from R's lowest point (198). One undo step; the header's Undo puts (72, 72, 216, 108) back, Redo reapplies
+  # the resize.
+  - expect: {query: {q: history}, path: /undo, gt: 0, as: u0}
+  - expect: {query: {q: view}, path: /handles/3, equals: [288, 180]}
+  - drag: {from: [288, 180], to: [330, 216], hold: true}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNwSe}
+  - expect: {query: {q: view}, path: /constrain, equals: free}
+  - release: {at: [330, 216]}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, equals: 72}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, equals: 72}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, approx: [258, 1.5], as: w6}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, approx: [144, 1.5], as: h6}
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+1}
+  # the pointer rests on the handle it dragged
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNwSe}
+  - click: {label: "Undo"}
+  - expect: {query: {q: object, id: $t}, path: /rect, equals: {x: 72, y: 72, w: 216, h: 108}}
+  - expect: {query: {q: history}, path: /undo, equals: $u0}
+  - click: {label: "Redo"}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, equals: 72}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, equals: 72}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, approx: [$w6, 0.001]}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, approx: [$h6, 0.001]}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+1}
+
+  # --- 7. a live move: T's body, from its centre (201, 144) to (213, 234), shows the closed hand while held;
+  # the release puts T at (84, 162): its right edge 342 is 18 pt from R's left edge, its top 162 is 18 pt from
+  # R's bottom (180), nothing snaps. After the release the pointer rests on the selected text box at rest: the move cross.
+  # Cmd+Z puts T back.
+  - drag: {from: [201, 144], to: [213, 234], hold: true}
+  - expect: {query: {q: view}, path: /cursor, equals: Grabbing}
+  - release: {at: [213, 234]}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, approx: [84, 1.5]}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, approx: [162, 1.5]}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, approx: [$w6, 0.001]}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, approx: [$h6, 0.001]}
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+2}
+  - expect: {query: {q: view}, path: /cursor, equals: Move}
+  - key: {key: "Z", command: true}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, equals: 72}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, equals: 72}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, approx: [$w6, 0.001]}
+  - expect: {query: {q: history}, path: /undo, equals: $u0+1}
+
+  # --- 8. editing T: a double-click on its text opens it for typing; the I-beam inside, hovering and while a
+  # press drags a selection across the text. Escape leaves editing with T selected (the move cross again); a second
+  # Escape clears the selection, and T shows the move cross like any other object, the empty page the arrow.
+  - click_at: {at: [120, 90], double: true}
+  - expect: {query: {q: view}, path: /editing, equals: true}
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - hover: {at: [200, 160]}
+  - expect: {query: {q: view}, path: /cursor, equals: Text}
+  - drag: {from: [100, 90], to: [200, 90], hold: true}
+  - expect: {query: {q: view}, path: /cursor, equals: Text}
+  - release: {at: [200, 90]}
+  - expect: {query: {q: view}, path: /editing, equals: true}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, equals: 72}
+  - key: {key: "Escape"}
+  - expect: {query: {q: view}, path: /editing, equals: false}
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - hover: {at: [200, 160]}
+  - expect: {query: {q: view}, path: /cursor, equals: Move}
+  - key: {key: "Escape"}
+  - expect: {query: {q: view}, path: /selection, equals: []}
+  - expect: {query: {q: view}, path: /handles, is_null: true}
+  - hover: {at: [200, 160]}
+  - expect: {query: {q: view}, path: /cursor, equals: Move}
+  - hover: {at: [306, 396]}
+  - expect: {query: {q: view}, path: /cursor, equals: Default}
+
+  # --- 9. ruler guides: a horizontal guide dragged out of the top ruler to y 600 shows the vertical arrow where
+  # the empty page meets it, and the arrow while it is dragged to 630; a vertical guide from the left ruler at
+  # x 540 shows the horizontal arrow. Off the guides the arrow is plain.
+  - drag: {from_ruler: top, to: [306, 600]}
+  - expect: {query: {q: document}, path: /guides/ruler, len: 1}
+  - expect: {query: {q: document}, path: /guides/ruler/0/orientation, equals: "horizontal"}
+  - expect: {query: {q: document}, path: /guides/ruler/0/pos, approx: [600, 2]}
+  - hover: {at: [450, 600]}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeVertical}
+  - hover: {at: [450, 660]}
+  - expect: {query: {q: view}, path: /cursor, equals: Default}
+  - drag: {from: [450, 600], to: [450, 630], hold: true}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeVertical}
+  - release: {at: [450, 630]}
+  - expect: {query: {q: document}, path: /guides/ruler, len: 1}
+  - expect: {query: {q: document}, path: /guides/ruler/0/pos, approx: [630, 2]}
+  - drag: {from_ruler: left, to: [540, 400]}
+  - expect: {query: {q: document}, path: /guides/ruler, len: 2}
+  - expect: {query: {q: document}, path: /guides/ruler/1/orientation, equals: "vertical"}
+  - expect: {query: {q: document}, path: /guides/ruler/1/pos, approx: [540, 2]}
+  - hover: {at: [540, 480]}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeHorizontal}
+  - expect: {query: {q: view}, path: /selection, equals: []}
+  - hover: {at: [306, 720]}
+  - expect: {query: {q: view}, path: /cursor, equals: Default}
+
+  # --- 10. round trip: the engine's save / open equality, then Save -> New -> Open through the dialogs keep T's
+  # resized rect, R's rotation and lock; selected again, T's handles and R's lock show the same cursors.
+  - expect_roundtrip: {}
+  - click: {label: "Save"}
+  - expect_ui: {label: "Save Publication"}
+  - fill: {label: "File name", text: "cursors.npub"}
+  - click: {label: "Save File"}
+  - expect: {query: {q: session}, path: /dirty, equals: false}
+  - click: {label: "New"}
+  - click: {label: "Create"}
+  - expect: {query: {q: object_count, page: 0}, equals: 0}
+  - click: {label: "Open"}
+  - expect_ui: {label: "Recent: cursors.npub"}
+  - click: {label: "Recent: cursors.npub"}
+  - expect: {query: {q: object_count, page: 0}, equals: 2}
+  - expect: {query: {q: page_objects, page: 0}, equals: [$t, $r]}
+  - expect: {query: {q: object, id: $t}, path: /rect/x, equals: 72}
+  - expect: {query: {q: object, id: $t}, path: /rect/y, equals: 72}
+  - expect: {query: {q: object, id: $t}, path: /rect/w, approx: [$w6, 0.001]}
+  - expect: {query: {q: object, id: $t}, path: /rect/h, approx: [$h6, 0.001]}
+  - expect: {query: {q: object, id: $r}, path: /rotation, equals: 90}
+  - expect: {query: {q: object, id: $r}, path: /locked, equals: true}
+  - expect: {query: {q: document}, path: /guides/ruler, len: 2}
+  - click_at: [201, 144]
+  - expect: {query: {q: view}, path: /selection, equals: [$t]}
+  - expect: {query: {q: view}, path: /handles/3, len: 2, as: br10}
+  - hover: {at: $br10}
+  - expect: {query: {q: view}, path: /cursor, equals: ResizeNwSe}
+  - hover: {at: [432, 126]}
+  - expect: {query: {q: view}, path: /cursor, equals: Default}
